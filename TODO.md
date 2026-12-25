@@ -33,4 +33,10 @@ This is equivalent to a - b.
 One syntax consideration: your DSL already uses - for holds and negative numbers, so I would initially implement &, |, ^, and !, leaving subtraction as an optional convenience operator.
 
 
-
+*
+Pattern reversal	
+Pattern rotation	
+Euclidean rhythms	
+Random pattern generation	
+Conditional transformations	
+Pattern algebra

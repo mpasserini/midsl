@@ -336,6 +336,8 @@ More stack rules:
 
 Because stacks are polyphonic, generated output is no longer limited to one note at a time; see [Note and MIDI behavior](#note-and-midi-behavior).
 
+Each voice has independent note-on, note-off, and hold behavior (x o -), that's a compact representation of polyphonic voice articulation. You can independently control the duration of individual chord tones without introducing separate tracks.
+
 ### Juxtaposed groups: one group per bar
 
 Several bracket groups written side by side define successive bars:
@@ -485,7 +487,7 @@ channel 10
 beats per bar = numerator * 4 / denominator
 ```
 
-Here, beats are quarter-note beats. Every rhythm item spans an equal share of its enclosing bracket's duration, so an unmodified `rhythm [x o x x]` gives a step duration of `beats per bar / 4`, nested and modified trees subdivide that bar proportionally, and a top-level `/ n` stretches the cycle across `n` bars. Generated notes are sent on MIDI channel 1.
+Here, beats are quarter-note beats. Every rhythm item spans an equal share of its enclosing bracket's duration, so an unmodified `rhythm [x o x x]` gives a step duration of `beats per bar / 4`, nested and modified trees subdivide that bar proportionally, and a top-level `/ n` stretches the cycle across `n` bars.
 
 ## Note and MIDI behavior
 
@@ -505,4 +507,4 @@ Here, beats are quarter-note beats. Every rhythm item spans an equal share of it
 rhythm x
 ```
 
-All other settings use their defaults. This emits C3 with velocity 127 at the start of every bar while the host transport is running. `rhythm [x]` is equivalent.
+All other settings use their defaults. This emits C3 with velocity 100 (default value) at the start of every bar while the host transport is running. `rhythm [x]` is equivalent.
