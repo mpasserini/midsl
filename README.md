@@ -42,6 +42,16 @@ Release builds are universal binaries that run natively on Apple Silicon and Int
 
 See [BUILD.md](BUILD.md) for detailed offline build instructions.
 
+## Donations
+
+If you enjoy these modules, please consider supporting the author with a donation:
+
+<a href="https://paypal.me/mp4ss" target="_donate"><img src="https://www.paypalobjects.com/en_AU/i/btn/btn_donateCC_LG.gif" border="0" alt="Donate with PayPal"/></a>
+
+## Screenshot
+![description](midsl.png)
+
+
 ## License
 
 MIDSL is released under the [GNU General Public License v3.0](LICENSE.md). The plugin bundles embed a CodeMirror-based editor whose third-party runtime licenses are listed in `THIRD_PARTY_LICENSES.txt` inside each bundle. Dependencies such as iPlug2, PEGTL, and the CodeMirror packages keep their own licenses (see their repositories).
