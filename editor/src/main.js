@@ -29,6 +29,7 @@ const highlight = HighlightStyle.define([
   {tag: tags.atom, color: "#9ece6a", fontWeight: "700"},
   {tag: tags.string, color: "#e0af68"},
   {tag: tags.keyword, color: "#bb9af7"},
+  {tag: tags.comment, color: "#565f89", fontStyle: "italic"},
   {tag: tags.invalid, color: "#f7768e", textDecoration: "underline wavy"}
 ])
 

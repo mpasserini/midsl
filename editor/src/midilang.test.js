@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {findRhythmRanges, findAllActiveRanges, transportRange, transportRanges} from "./midilang.js"
+import {findRhythmRanges, findAllActiveRanges, transportRange, transportRanges, tokenizeLine} from "./midilang.js"
 
 const program = "rhythm [x o x x]\nscale_degree [1 2 3 5]\n"
 
@@ -95,4 +95,62 @@ test("scale definitions are not highlighted during playback", () => {
   const ranges = findAllActiveRanges(text, {playing: true, step: -1, absBar: 0.1, revision: 2})
   const activeTexts = ranges.map(range => text.slice(range.from, range.to))
   assert.equal(activeTexts.includes("0"), false)
+})
+
+// ---------------------------------------------------------------------------
+// Tokenizer (syntax highlighting)
+// ---------------------------------------------------------------------------
+
+const demoProgram = `rhythm [x x o x o x o x ]
+scale_degree [1,3,5 1 5,7,9,11 1 3 4 1 5 ]
+key [c g d f]/8
+octave 3
+scale [maj min]/4
+velocity 100
+degree_shift 0
+transpose 0
+channel 1
+---
+rhythm [x o o o x o o o]
+note 36
+channel 10
+---
+rhythm [o o x o o o x o x o x x o o x o]
+note 37
+channel 10`
+
+test("no token in the stacked multi-part demo program is marked invalid", () => {
+  const invalid = demoProgram.split("\n").flatMap(line => tokenizeLine(line))
+    .filter(token => token.type === "invalid")
+  assert.deepEqual(invalid, [])
+})
+
+test("stack commas, modifiers, separators and comments get their token types", () => {
+  assert.deepEqual(tokenizeLine("scale_degree [1,3,5]").map(t => t.type),
+    ["propertyName", "punctuation", "number", "punctuation", "number", "punctuation", "number", "punctuation"])
+
+  assert.deepEqual(tokenizeLine("key [c g d f]/8").map(t => t.type),
+    ["propertyName", "punctuation", "string", "string", "string", "string", "punctuation", "operator"])
+
+  assert.deepEqual(tokenizeLine("melody [1 2] / 2").map(t => t.type),
+    ["propertyName", "punctuation", "number", "number", "punctuation", "operator"])
+
+  assert.deepEqual(tokenizeLine("---"), [{text: "---", type: "keyword"}])
+  // Only a lone '---' splits blocks; trailing text makes the dashes junk.
+  assert.ok(tokenizeLine("--- trailing comment").some(t => t.type === "invalid"))
+
+  assert.deepEqual(tokenizeLine("# a comment"), [{text: "# a comment", type: "comment"}])
+  assert.deepEqual(tokenizeLine("rhythm [x o x x] // swing").map(t => t.type),
+    ["propertyName", "punctuation", "atom", "atom", "atom", "atom", "punctuation", "comment"])
+
+  // Adjacent modifiers without a space still tokenize.
+  assert.deepEqual(tokenizeLine("octave 3/4").map(t => t.type),
+    ["propertyName", "number", "operator"])
+})
+
+test("malformed values are still marked invalid", () => {
+  assert.deepEqual(tokenizeLine("rhythm [x y z]").filter(t => t.type === "invalid").map(t => t.text),
+    ["y", "z"])
+  assert.deepEqual(tokenizeLine("scale_degree [1a]").filter(t => t.type === "invalid").map(t => t.text),
+    ["1", "a"])
 })

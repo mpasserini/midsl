@@ -1,7 +1,89 @@
 import {StreamLanguage} from "@codemirror/language"
 
 const scales = "ionian|maj|dorian|phrygian|lydian|mixolydian|aeolian|min|locrian"
-const scalePattern = new RegExp(`^(?:${scales})(?=\\s|\\]|$)`, "i")
+const scalePattern = new RegExp(`^(?:${scales})(?=[\\s,\\]*/]|$)`, "i")
+
+// Tokenizes the next token of a line from `rest` (the unconsumed remainder).
+// `key` is the current line's assignment key (null on the key itself). Returns
+// {type, length} plus `key` when the token opens a new assignment. Pure, so
+// tests can drive it without a CodeMirror stream.
+export function scanToken(rest, key) {
+  // Multi-part program separator: a line containing ONLY '---' (the parser
+  // compares the whole trimmed line, so trailing text does not split blocks).
+  if (key === null) {
+    const sep = rest.match(/^---[ \t]*$/)
+    if (sep)
+      return {type: "keyword", length: sep[0].length}
+  }
+
+  // Comments run to the end of the line.
+  const comment = rest.match(/^(?:#|\/\/).*/)
+  if (comment)
+    return {type: "comment", length: comment[0].length}
+
+  if (key === null) {
+    const keyMatch = rest.match(/^[a-z_][a-z0-9_]*/i)
+    if (keyMatch)
+      return {type: "propertyName", length: keyMatch[0].length, key: keyMatch[0].toLowerCase()}
+  }
+
+  const ch = rest[0]
+  if (ch === "[" || ch === "]" || ch === ",")
+    return {type: "punctuation", length: 1}
+
+  // Multi-bar modifiers: '* n' and '/ n', with or without a space.
+  const modifier = rest.match(/^[*/][ \t]*\d+(?=[\s,\]]|$)/)
+  if (modifier)
+    return {type: "operator", length: modifier[0].length}
+
+  const number = rest.match(/^-?\d+(?:#|b)*(?=[\s,\]*/]|$)/i)
+  if (number)
+    return {type: "number", length: number[0].length}
+
+  if (key === "rhythm") {
+    const atom = rest.match(/^[xo-](?=[\s,\]*/]|$)/i)
+    if (atom)
+      return {type: "atom", length: atom[0].length}
+  }
+
+  if (key === "key") {
+    const note = rest.match(/^[a-g](?:#|b)?(?=[\s,\]*/]|$)/i)
+    if (note)
+      return {type: "string", length: note[0].length}
+  }
+
+  if (key === "scale") {
+    const scale = rest.match(scalePattern)
+    if (scale)
+      return {type: "keyword", length: scale[0].length}
+    const ident = rest.match(/^[a-z_][a-z0-9_]*(?=[\s,\]*/]|$)/i)
+    if (ident)
+      return {type: "keyword", length: ident[0].length}
+  }
+
+  return {type: "invalid", length: 1}
+}
+
+// Tokenizes a whole line into {text, type} pairs (used by tests and tooling).
+export function tokenizeLine(line) {
+  const tokens = []
+  let pos = 0
+  let key = null
+  while (pos < line.length) {
+    const ch = line[pos]
+    if (ch === " " || ch === "\t") {
+      pos++
+      continue
+    }
+    const info = scanToken(line.slice(pos), key)
+    if (info.key !== undefined)
+      key = info.key
+    const end = pos + Math.max(info.length, 1)
+    tokens.push({text: line.slice(pos, end), type: info.type})
+    pos = end
+  }
+  return tokens
+}
 
 export const midilangLanguage = StreamLanguage.define({
   name: "midilang",
@@ -13,30 +95,11 @@ export const midilangLanguage = StreamLanguage.define({
     if (stream.eatSpace())
       return null
 
-    if (!state.key && stream.match(/^[a-z_][a-z0-9_]*/i)) {
-      state.key = stream.current().toLowerCase()
-      return "propertyName"
-    }
-
-    if (stream.peek() === "[" || stream.peek() === "]") {
-      stream.next()
-      return "punctuation"
-    }
-
-    if (stream.match(/^-?\d+(?:#|b)*(?=\s|\]|$)/i))
-      return "number"
-
-    if (state.key === "rhythm" && stream.match(/^[xo-](?=\s|\]|$)/i))
-      return "atom"
-
-    if (state.key === "key" && stream.match(/^[a-g](?:#|b)?(?=\s|\]|$)/i))
-      return "string"
-
-    if (state.key === "scale" && (stream.match(scalePattern) || stream.match(/^[a-z_][a-z0-9_]*(?=\s|\]|$)/i)))
-      return "keyword"
-
-    stream.next()
-    return "invalid"
+    const info = scanToken(stream.string.slice(stream.pos), state.key)
+    if (info.key !== undefined)
+      state.key = info.key
+    stream.pos += info.length
+    return info.type
   }
 })
 
