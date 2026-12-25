@@ -33,7 +33,7 @@ Keys are case-insensitive. Values may be scalars or square-bracket sequences, bo
 | Key | Required | Accepted form | Default when omitted |
 | --- | --- | --- | --- |
 | `rhythm` | Yes | `x`, `o`, `-`, `0`, `[x o x x]`, or any nested value tree (see below) | `0` |
-| `scale_degree` | No | Integer or nested sequence of integers | `1` |
+| `scale_degree` | No | Nonzero integer or nested sequence of nonzero integers | `1` |
 | `note` | No | MIDI note number (`0..127`) or note name with octave (`C4`, `db3`, `g#2`), or nested sequence/stack | — |
 | `velocity` | No | Integer or nested sequence of integers | `100` |
 | `key` | No | Note name or nested sequence of note names | `c` |
@@ -92,7 +92,7 @@ A hold with no note sounding (for example, a `-` before any `x` on that voice) d
 scale_degree [1 2 3 4# 5 6 7b]
 ```
 
-A bracket sequence is the general form; a single degree may also be written bare (`scale_degree 1`). Degrees may be positive, zero, or negative. Degree 1 is the tonic (key); each higher integer moves one step up the selected scale. Degrees wrap by octave every scale step count (e.g., every 7 steps for standard scales).
+A bracket sequence is the general form; a single degree may also be written bare (`scale_degree 1`). Degrees may be positive or negative, but never zero: the degree below 1 is `-1`. Degree 1 is the tonic (key); each higher integer moves one step up the selected scale, and each degree below 1 moves one step down, so in C major `-1` is B and `-2` is A. Degrees wrap by octave every scale step count (e.g., every 7 steps for standard scales).
 
 ### Chromatic alterations (`#` and `b`)
 
@@ -107,8 +107,8 @@ For C ionian at octave 3:
 
 | Degree | Pitch | MIDI note |
 | --- | --- | --- |
-| -1 | A2 | 45 |
-| 0 | B2 | 47 |
+| -2 | A2 | 45 |
+| -1 | B2 | 47 |
 | 1 | C3 | 48 |
 | 2 | D3 | 50 |
 | 4# | F#3 | 54 |

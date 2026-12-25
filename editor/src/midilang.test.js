@@ -154,3 +154,13 @@ test("malformed values are still marked invalid", () => {
   assert.deepEqual(tokenizeLine("scale_degree [1a]").filter(t => t.type === "invalid").map(t => t.text),
     ["1", "a"])
 })
+
+test("zero is invalid as a scale degree, everywhere else it stays a number", () => {
+  assert.deepEqual(tokenizeLine("scale_degree [1 0 2]").map(t => t.type),
+    ["propertyName", "punctuation", "number", "invalid", "number", "punctuation"])
+  assert.deepEqual(tokenizeLine("scale_degree -0#").map(t => t.type), ["propertyName", "invalid"])
+  // degree_shift, velocity, transpose, octave and rhythm still accept 0.
+  assert.deepEqual(tokenizeLine("degree_shift 0").map(t => t.type), ["propertyName", "number"])
+  assert.deepEqual(tokenizeLine("velocity 0").map(t => t.type), ["propertyName", "number"])
+  assert.deepEqual(tokenizeLine("rhythm 0").map(t => t.type), ["propertyName", "number"])
+})

@@ -36,6 +36,14 @@ export function scanToken(rest, key) {
   if (modifier)
     return {type: "operator", length: modifier[0].length}
 
+  // A scale degree is never zero: the degree below 1 is -1. Flag '0'
+  // (with any sign or accidentals) as invalid right in the editor.
+  if (key === "scale_degree") {
+    const zero = rest.match(/^[+-]?0+(?:#|b)*(?=[\s,\]*/]|$)/i)
+    if (zero)
+      return {type: "invalid", length: zero[0].length}
+  }
+
   const number = rest.match(/^-?\d+(?:#|b)*(?=[\s,\]*/]|$)/i)
   if (number)
     return {type: "number", length: number[0].length}

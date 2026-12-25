@@ -717,6 +717,10 @@ bool ParseScaleDegreeToken(const std::string& token, ScaleDegree& sd)
   if (!ParseIntToken(numPart, deg))
     return false;
 
+  // Degrees are never zero: 1 is the tonic and -1 is one scale step below it.
+  if (deg == 0)
+    return false;
+
   int alt = 0;
   for (; i < token.size(); ++i)
   {
@@ -1378,7 +1382,7 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
       scaleDegreeFound = true;
       if (!resolve(record, p.scaleDegree, p.scaleDegreeSlices, p.scaleDegreePeriodBars, "scale_degree",
                    "Invalid scale_degree: expected a value such as [1 2 3 5] or 4#.",
-                   ParseScaleDegreeToken, "Invalid scale_degree token", "Expected a scale degree such as 1, 4#, or 7b.", error))
+                   ParseScaleDegreeToken, "Invalid scale_degree token", "Expected a nonzero scale degree such as 1, 4#, or 7b; the degree below 1 is -1.", error))
         return p;
     }
     else if (record.key == "velocity" && !velocityFound)

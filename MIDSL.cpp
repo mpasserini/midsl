@@ -31,11 +31,16 @@ static int DegreeToMidiNote(ScaleDegree sd, int baseNote, int octave, const std:
 {
   // Degree, shift and octave are user-supplied and unbounded; do all
   // arithmetic in 64-bit before the final clamp.
-  const int64_t shiftedDegree = static_cast<int64_t>(sd.degree) + degreeShift;
-  const int64_t zeroBasedDegree = shiftedDegree - 1;
-  const size_t scaleSize = scaleIntervals.empty() ? 7 : scaleIntervals.size();
-  int64_t octaveOffset = zeroBasedDegree / scaleSize;
-  int64_t scaleIndex = zeroBasedDegree % scaleSize;
+  // Degrees are never zero: 1 is the tonic and -1 is one scale step below it
+  // (-2 is two steps below, and so on). Convert the degree to a 0-based scale
+  // position first, then apply the shift in scale-step space.
+  const int64_t degree = static_cast<int64_t>(sd.degree);
+  const int64_t baseDegreePos = (degree >= 1) ? degree - 1 : degree;
+  const int64_t scalePos = baseDegreePos + degreeShift;
+  // Signed on purpose: scalePos may be negative for degrees below 1.
+  const int64_t scaleSize = scaleIntervals.empty() ? 7 : static_cast<int64_t>(scaleIntervals.size());
+  int64_t octaveOffset = scalePos / scaleSize;
+  int64_t scaleIndex = scalePos % scaleSize;
   if (scaleIndex < 0)
   {
     scaleIndex += scaleSize;
