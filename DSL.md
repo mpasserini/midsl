@@ -22,7 +22,7 @@ You should change from rhythm o to e.g. [x x o x]. After editing the text, press
 
 ## Assignments and defaults
 
-Write one assignment per line, in any order: the key, whitespace, then the value. Assignments do not use `=`.
+Write one assignment per line, in any order: the key, whitespace, then the value. Assignments do not use `=` to keep the syntax compact, since the key or variable name being assigned is always the leftmost word.
 
 ```txt
 key value
@@ -187,7 +187,7 @@ You can define custom scales using explicit semitone interval sequences or reusa
 
 ```txt
 new_scale_1 0 2 4 5 7 9 11
-scale new_scale_1
+scale [new_scale_1 maj min dorian]/4
 ```
 
 or with brackets:
@@ -289,7 +289,7 @@ Nesting can go as deep as you like:
 
 ```txt
 rhythm [ [[x x x] o] x [x x o x x] x ]
-melody [ 1 [2 4] 4 [5 4 [3 [4 5] ] ]]
+scale_degree [ 1 [2 4] 4 [5 4 [3 [4 5] ] ]]
 ```
 
 The first line is a bar of quarter notes where the first quarter splits into two eighths, the first of those eighths is itself a triplet, and the third quarter is a quintuplet. The second line gives the melody degrees `1, 2, 4, 4, 5, 4, 3, 4, 5`, each spanning the same amount of time as the rhythm slots it covers.
@@ -298,23 +298,23 @@ This applies to every assigned value, including future ones:
 
 - `rhythm [x o x x] * 2` and `rhythm [x o x x] / 2` change the step grid (below).
 - `octave [3 3 4 4]` holds octave 3 for the first half of the bar, octave 4 for the second half.
-- `melody [1 /2 2]` gives degree 1 two thirds of the bar and degree 2 one third.
+- `scale_degree [1 /2 2]` gives degree 1 two thirds of the bar and degree 2 one third.
 
 Because a value tree describes time rather than a flat list, non-rhythm fields do not trigger notes. The rhythm tree decides **when** notes fire; the other trees decide **which value** is active at each of those moments.
 
 ## Stacks: commas group simultaneous voices
 
-A comma-separated group inside brackets is a **stack** of parallel voices that sound at the same time. Whitespace still separates time slots; commas separate voices within a slot.
+A comma-separated group inside brackets is a **stack** of parallel voices that sound at the same time. You can use them to define, for example, chords. Whitespace still separates time slots; commas separate voices within a slot.
 
 ```txt
-melody [1,3,5]
+scale_degree [1,3,5]
 ```
 
 One slot holding three parallel degrees: every rhythm hit plays **C, E and G simultaneously** (a triad, over the default `rhythm [x o x x]`).
 
 ```txt
 rhythm [x,o,x x,x,x x,x,x x,x,x]
-melody [1,3,5]
+scale_degree [1,3,5]
 ```
 
 Four slots (one per beat), each a three-voice stack. On the first beat the middle voice is `o`, so **only the lower and higher notes play** (C and G); the other beats play the full stack C, E, G.
@@ -328,9 +328,9 @@ octave [3,4]           voice 1 in octave 3, voice 2 in octave 4 (voice 3 wraps t
 
 More stack rules:
 
-- Stack items may be any value: `melody [1,[2,3]]` plays degree 1 on voice 1 while voice 2 subdivides its slot into degrees 2 and 3.
+- Stack items may be any value: `scale_degree [1,[2,3]]` plays degree 1 on voice 1 while voice 2 subdivides its slot into degrees 2 and 3.
 - `[1, 3, 5]` (whitespace after a comma) is the same stack; `[1 2,3]` is slot `1` followed by the stacked slot `2,3`.
-- Modifiers and nesting compose with stacks: `melody [1,3,5] * 2` plays the triad twice per bar; `melody [1,3,5][2,4,6]` plays different triads in two juxtaposed bars.
+- Modifiers and nesting compose with stacks: `scale_degree [1,3,5] * 2` plays the triad twice per bar; `scale_degree [1,3,5][2,4,6]` plays different triads in two juxtaposed bars.
 - A comma at the top level (outside brackets) is malformed.
 - At most 32 items per stack.
 
@@ -347,7 +347,7 @@ rhythm [x o x x][x x x x]
 This is a **two-bar rhythm**: group 1 plays in bar 1, group 2 in bar 2, and the two-bar pattern repeats. The same works for every field, mixed with bare scalars:
 
 ```txt
-melody [1 2 3 5][5 4 3 2]
+scale_degree [1 2 3 5][5 4 3 2]
 octave 3 [4 4]
 ```
 
@@ -391,16 +391,16 @@ Multi-bar modifiers may follow any node — bracketed or not, at the top level o
 
 ```txt
 rhythm [x o x x]
-melody [1 2 3 5] / 2
+scale_degree [1 2 3 5] / 2
 ```
 
-The four melody values are distributed across two bars rather than one: each value now covers half a bar, and the melody pattern cycles every two bars. With the rhythm firing on steps 1, 3, and 4 of each bar, the program plays C3 D3 D3 | E3 G3 G3. A four-bar melody is written as `melody [1 2 3 5 1 2 3 5] / 4` or, shorter, `melody [1 2 3 5] * 2 / 4`.
+The four melody values are distributed across two bars rather than one: each value now covers half a bar, and the melody pattern cycles every two bars. With the rhythm firing on steps 1, 3, and 4 of each bar, the program plays C3 D3 D3 | E3 G3 G3. A four-bar melody is written as `scale_degree [1 2 3 5 1 2 3 5] / 4` or, shorter, `scale_degree [1 2 3 5] * 2 / 4`.
 
 ### Repeating per bar with `*`
 
 ```txt
 rhythm [x o x x]
-melody [1 2 3 5] * 2
+scale_degree [1 2 3 5] * 2
 ```
 
 The melody plays twice per bar: its eight values are sampled onto the four rhythm steps, so each bar produces C3 C3 E3.
@@ -423,7 +423,7 @@ The four steps are distributed across two bars: two steps per bar, each a half n
 
 ```txt
 rhythm [x o o o x o o o x o o o x o x x] / 4
-melody [1 2 3 5] / 4
+scale_degree [1 2 3 5] / 4
 ```
 
 a four-bar phrase with four quarter-note steps per bar and the melody stretched over all four bars.

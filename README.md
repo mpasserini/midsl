@@ -1,6 +1,6 @@
 # MIDSL
 
-MIDSL is a MIDI sequencer which allows creating your sequences using a concise yet powerful DSL (Domain specific language).
+MIDSL is a MIDI sequencer which allows creating your sequences using a concise yet powerful DSL (domain-specific language). The idea is to keep rhythm, harmony and musical lines (melodies and chords) separate. At the same time the sequencer allows programming complex rhythms which can also be applied to drums.
 
 ## Quick start
 
@@ -8,10 +8,10 @@ MIDSL is a MIDI sequencer which allows creating your sequences using a concise y
 2. Route its MIDI output to an instrument or MIDI monitor.
 3. Start host playback.
 
-A new instance opens with this program already in the editor and active:
+Here's a simple program you should try (copy paste it into the box), just an example of the basic capabilities:
 
 ```txt
-rhythm o
+rhythm [x o x x]
 scale_degree 1
 key c
 octave 3
@@ -22,9 +22,11 @@ transpose 0
 channel 1
 ```
 
-Change rhythm from "o" to e.g. [x x o x] to begin hearing MIDI notes. You do not need to press **Apply** for the initial program.
+You should press **Apply** and start hearing MIDI notes being played.
 
 Note: If your DAW of choice is Reaper, I recommend clicking on "+" on the Plugin, and "Send all keyboard input to plug-in".
+
+For details on how to write sequences, look at the DSL reference linked in the next section.
 
 ## Documentation
 
