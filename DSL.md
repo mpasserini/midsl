@@ -18,9 +18,7 @@ transpose 0
 channel 1
 ```
 
-The default program is already active; you do not need to press **Apply** before starting playback. `rhythm 0` (or `rhythm x`) plays a note on the first step of every bar.
-
-After editing the text, press **Apply**, or **Cmd+Enter** on macOS / **Ctrl+Enter** on Windows, to parse and activate the new program immediately. There is no next-bar quantization for edits. Clearing the text and applying it disables new generated notes. An invalid program also disables new generated notes rather than restoring the previous valid program. The editor highlights syntax and flashes the rhythm token for the current transport step; this transport highlight pauses while the text has unapplied changes.
+You should change from rhythm o to e.g. [x x o x]. After editing the text, press **Apply**, or **Cmd+Enter** on macOS / **Ctrl+Enter** on Windows, to parse and activate the new program immediately. Clearing the text and applying it disables new generated notes. An invalid program also disables new generated notes rather than restoring the previous valid program. The editor highlights syntax and flashes the rhythm token for the current transport step; this transport highlight pauses while the text has unapplied changes.
 
 ## Assignments and defaults
 
