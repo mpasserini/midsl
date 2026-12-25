@@ -1,0 +1,65 @@
+[submodule "iPlug2"]
+	path = iPlug2
+	url = https://github.com/mpasserini/iPlug2.git
+	branch = midilang
+[submodule "editor/vendor/codemirror-streamparser"]
+	path = editor/vendor/codemirror-streamparser
+	url = https://code.haverbeke.berlin/codemirror/streamparser.git
+[submodule "editor/vendor/lezer-common"]
+	path = editor/vendor/lezer-common
+	url = https://code.haverbeke.berlin/lezer/common.git
+[submodule "editor/vendor/lezer-highlight"]
+	path = editor/vendor/lezer-highlight
+	url = https://code.haverbeke.berlin/lezer/highlight.git
+[submodule "editor/vendor/lezer-lr"]
+	path = editor/vendor/lezer-lr
+	url = https://code.haverbeke.berlin/lezer/lr.git
+[submodule "editor/vendor/find-cluster-break"]
+	path = editor/vendor/find-cluster-break
+	url = https://code.haverbeke.berlin/marijn/find-cluster-break.git
+[submodule "editor/vendor/crelt"]
+	path = editor/vendor/crelt
+	url = https://code.haverbeke.berlin/marijn/crelt.git
+[submodule "editor/vendor/style-mod"]
+	path = editor/vendor/style-mod
+	url = https://code.haverbeke.berlin/marijn/style-mod.git
+[submodule "editor/vendor/w3c-keyname"]
+	path = editor/vendor/w3c-keyname
+	url = https://github.com/marijnh/w3c-keyname.git
+[submodule "editor/vendor/codemirror"]
+	path = editor/vendor/codemirror
+	url = https://code.haverbeke.berlin/codemirror/basic-setup.git
+[submodule "editor/vendor/codemirror-commands"]
+	path = editor/vendor/codemirror-commands
+	# Pinned commit 2d25119 (6.11.2) exists only on the author's instance,
+	# not on the GitHub mirror.
+	url = https://code.haverbeke.berlin/codemirror/commands.git
+[submodule "editor/vendor/codemirror-lint"]
+	path = editor/vendor/codemirror-lint
+	# Pinned commit f715831 (6.9.8) exists only on the author's instance,
+	# not on the GitHub mirror.
+	url = https://code.haverbeke.berlin/codemirror/lint.git
+[submodule "editor/vendor/codemirror-search"]
+	path = editor/vendor/codemirror-search
+	# Pinned commit d1153be (6.7.3) exists only on the author's instance,
+	# not on the GitHub mirror.
+	url = https://code.haverbeke.berlin/codemirror/search.git
+[submodule "editor/vendor/codemirror-state"]
+	path = editor/vendor/codemirror-state
+	# Pinned commit 651084c (6.7.6) exists only on the author's instance,
+	# not on the GitHub mirror.
+	url = https://code.haverbeke.berlin/codemirror/state.git
+[submodule "editor/vendor/codemirror-view"]
+	path = editor/vendor/codemirror-view
+	# Pinned commit a257380 (6.44.3) exists only on the author's instance,
+	# not on the GitHub mirror.
+	url = https://code.haverbeke.berlin/codemirror/view.git
+[submodule "editor/vendor/codemirror-language"]
+	path = editor/vendor/codemirror-language
+	url = https://github.com/codemirror/language.git
+[submodule "editor/vendor/codemirror-autocomplete"]
+	path = editor/vendor/codemirror-autocomplete
+	url = https://github.com/codemirror/autocomplete.git
+[submodule "PEGTL"]
+	path = PEGTL
+	url = https://github.com/taocpp/PEGTL.git

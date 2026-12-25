@@ -1,0 +1,120 @@
+name: Build MIDSL Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          # Submodules are fetched by a dedicated step below: actions/checkout
+          # updates submodules with --depth=1, and shallow fetch-by-SHA fails
+          # with "not our ref" for pins that are not branch/tag tips.
+          submodules: false
+
+      - name: Fetch submodules (full history)
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --force --recursive
+
+      # The Steinberg VST3 SDK is not part of the submodules (see BUILD.md);
+      # fetch it with the repository's own download script.
+      - name: Download VST3 SDK
+        working-directory: iPlug2/Dependencies/IPlug
+        run: bash download-vst3-sdk.sh
+
+      # iPlug2's common-mac.xcconfig installs built plug-ins into
+      # $(HOME)/Library/Audio/Plug-Ins only during `xcodebuild install`,
+      # so a plain Release build leaves the bundles in build-mac/Release/.
+      - name: Build VST3
+        run: |
+          xcodebuild \
+            -project projects/MIDSL-macOS.xcodeproj \
+            -scheme "macOS-VST3" \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Build AUv2
+        run: |
+          xcodebuild \
+            -project projects/MIDSL-macOS.xcodeproj \
+            -scheme "macOS-AUv2" \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      # The build installs the plug-ins into ~/Library/Audio/Plug-Ins and
+      # leaves symlinks in build-mac/Release, so resolve the real paths.
+      # Ad-hoc signing: several hosts (e.g. Logic on Apple Silicon) refuse
+      # completely unsigned AudioUnits, but accept ad-hoc signatures.
+      - name: Ad-hoc code-sign plugins
+        run: |
+          codesign --force --deep --sign - "$(readlink -f build-mac/Release/MIDSL.vst3)"
+          codesign --force --deep --sign - "$(readlink -f build-mac/Release/MIDSL.component)"
+
+      - name: Package plugins
+        run: |
+          VST3="$(readlink -f build-mac/Release/MIDSL.vst3)"
+          AU="$(readlink -f build-mac/Release/MIDSL.component)"
+
+          test -d "$VST3" || { echo "::error::Missing $VST3"; exit 1; }
+          test -d "$AU" || { echo "::error::Missing $AU"; exit 1; }
+
+          mkdir -p release
+          ditto -c -k --sequesterRsrc --keepParent "$VST3" "release/MIDSL-${GITHUB_REF_NAME}-macOS-VST3.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$AU" "release/MIDSL-${GITHUB_REF_NAME}-macOS-AU.zip"
+
+          (cd release && shasum -a 256 *.zip > SHA256SUMS.txt)
+          ls -la release
+
+      # Always publish the zips as workflow artifacts so the pipeline can be
+      # exercised with a manual workflow_dispatch run before tagging.
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: MIDSL-macOS-build-${{ github.run_id }}
+          path: release/
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          body: |
+            macOS builds of **MIDSL**, built in Release configuration.
+
+            ## Install
+            - **VST3**: unzip and copy `MIDSL.vst3` to `~/Library/Audio/Plug-Ins/VST3/`
+            - **AUv2**: unzip and copy `MIDSL.component` to `~/Library/Audio/Plug-Ins/Components/`
+
+            ## Note on Gatekeeper
+            The plug-ins are ad-hoc signed but not notarized. If macOS blocks a
+            downloaded bundle, remove the quarantine flag:
+
+            ```sh
+            xattr -cr ~/Library/Audio/Plug-Ins/VST3/MIDSL.vst3
+            xattr -cr ~/Library/Audio/Plug-Ins/Components/MIDSL.component
+            ```
+
+            The embedded CodeMirror editor runs fully offline; no additional
+            resources are required.
+          files: |
+            release/*.zip
+            release/SHA256SUMS.txt
+          fail_on_unmatched_files: true
