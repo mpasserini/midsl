@@ -26,6 +26,7 @@ You should press **Apply** and start hearing MIDI notes being played.
 
 Note: If your DAW of choice is Reaper, I recommend clicking on "+" on the Plugin, and "Send all keyboard input to plug-in", otherwise the keyboard's space and arrows buttons might not work.
 
+Watch the full video tutorial on Youtube by clicking the picture below:
 [![Watch the video tutorial](https://img.youtube.com/vi/GjfhwtmsQ2Q/hqdefault.jpg)](https://youtu.be/GjfhwtmsQ2Q)
 
 For details on how to write sequences, look at the DSL reference linked in the next section.
