@@ -28,7 +28,10 @@ Note: If your DAW of choice is Reaper, I recommend clicking on "+" on the Plugin
 
 Watch the full video tutorial on Youtube by clicking the picture below:
 
-[![Watch the video tutorial](https://img.youtube.com/vi/GjfhwtmsQ2Q/hqdefault.jpg)](https://youtu.be/GjfhwtmsQ2Q)
+<a href="https://youtu.be/GjfhwtmsQ2Q">
+  <img src="https://img.youtube.com/vi/GjfhwtmsQ2Q/hqdefault.jpg"
+       alt="Watch the video tutorial" width="180">
+</a>
 
 For details on how to write sequences, look at the DSL reference linked in the next section.
 
