@@ -244,11 +244,11 @@ function parseBlocks(text) {
 function resolveBlockPrograms(block) {
   const partNames = block.parts
   if (new Set(partNames).size !== partNames.length)
-    return {programs: [], patternKeys: new Set(), patternFlashes: new Map()}
+    return {programs: [], patternKeys: new Set(), patternFlashes: new Map(), seqItemFlashes: []}
 
   const sequenceEntries = block.lines.filter(entry => entry.key === "sequence")
   if (sequenceEntries.length > 1)
-    return {programs: [], patternKeys: new Set(), patternFlashes: new Map()}
+    return {programs: [], patternKeys: new Set(), patternFlashes: new Map(), seqItemFlashes: []}
 
   // Bare-form pattern classification: a non-system definition whose leaves
   // all name known parts or patterns (fixed point, order independent).
@@ -307,7 +307,7 @@ function resolveBlockPrograms(block) {
   // Name conflicts and duplicate pattern definitions mirror C++ errors.
   for (const name of patternNames) {
     if (partNames.includes(name))
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
   }
   const patternKeyCounts = new Map()
   for (const entry of block.lines) {
@@ -316,7 +316,7 @@ function resolveBlockPrograms(block) {
   }
   for (const count of patternKeyCounts.values()) {
     if (count > 1)
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
   }
 
   // Variables available to this block, minus pattern definitions.
@@ -328,14 +328,14 @@ function resolveBlockPrograms(block) {
 
   if (sequenceEntries.length === 0) {
     if (patternEntries.size > 0)
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // C++ requires a sequence line
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []} // C++ requires a sequence line
     const programs = []
     if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
       programs.push({lines: implicitLines, vars: blockVars, partName: null, sequence: null})
     for (const name of partNames) {
       const lines = partLines.get(name)
       if (lines.length === 0)
-        return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // empty part
+        return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []} // empty part
       programs.push({lines, vars: blockVars, partName: name, sequence: null})
     }
     return {programs, patternKeys: patternNames, patternFlashes: new Map()}
@@ -346,20 +346,23 @@ function resolveBlockPrograms(block) {
   for (const name of partNames) {
     const rhythmEntry = partLines.get(name).find(entry => entry.key === "rhythm")
     if (!rhythmEntry)
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
     const expanded = expandParsed(rhythmEntry.parsed, blockVars)
     if (!expanded)
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
     partPeriod.set(name, clampFactor(expanded.span))
   }
   if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
-    return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // fields must live in parts
+    return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []} // fields must live in parts
 
   // Flatten the sequence tree into ordered groups of part references, and
   // record, per pattern, which group ranges each of its instances produced
-  // (for flashing the pattern line's own tokens while it plays).
+  // (for flashing the pattern line's own tokens while it plays). Sequence
+  // line items are recorded too, so their tokens can flash while the groups
+  // they reference play.
   const flatGroups = []
   const patternRefs = new Map()
+  const seqItemRefs = []
   const appendNameRef = (name, repeat, visiting) => {
     if (partPeriod.has(name)) {
       flatGroups.push({items: [{name, repeat}]})
@@ -417,8 +420,50 @@ function resolveBlockPrograms(block) {
   }
 
   const seqRoot = sequenceEntries[0].parsed.root
-  if (!appendGroupsFrom(seqRoot, new Set()) || flatGroups.length === 0)
-    return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+  const visiting = new Set()
+  const appendTopLevel = node => {
+    const before = flatGroups.length
+    let tokens = []
+    if (node.leaf) {
+      tokens = [{from: node.leaf.from, to: node.leaf.to}]
+      if (!appendNameRef(node.leaf.text.toLowerCase(), clampFactor(node.repeat), visiting))
+        return false
+    } else if (node.parallel.length > 0) {
+      // A parallel group may only contain parts.
+      const items = []
+      for (const item of node.parallel) {
+        if (!item.leaf)
+          return false
+        const name = item.leaf.text.toLowerCase()
+        if (!partPeriod.has(name))
+          return false
+        tokens.push({from: item.leaf.from, to: item.leaf.to})
+        items.push({name, repeat: clampFactor(item.repeat)})
+      }
+      flatGroups.push({items})
+    } else {
+      // Deeper containers (brackets): recurse without recording; the C++
+      // parser rejects those programs anyway.
+      for (const child of node.children)
+        if (!appendTopLevel(child))
+          return false
+    }
+    if (flatGroups.length > before)
+      seqItemRefs.push({tokens, first: before, count: flatGroups.length - before})
+    return true
+  }
+
+  let rootOk = true
+  if (seqRoot.leaf || seqRoot.parallel.length > 0)
+    rootOk = appendTopLevel(seqRoot)
+  else
+    for (const child of seqRoot.children)
+      if (!appendTopLevel(child)) {
+        rootOk = false
+        break
+      }
+  if (!rootOk || flatGroups.length === 0)
+    return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
 
   // Group windows, start bars, and per-part occurrences; cycle anchored at
   // bar 0.
@@ -430,7 +475,7 @@ function resolveBlockPrograms(block) {
     for (const item of group.items)
       window = Math.max(window, partPeriod.get(item.name) * item.repeat)
     if (cycle + window > 1000)
-      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map(), seqItemFlashes: []}
     group.window = window
     group.start = cycle
     for (const item of group.items) {
@@ -459,13 +504,19 @@ function resolveBlockPrograms(block) {
     patternFlashes.set(name, flashes)
   }
 
+  const seqItemFlashes = seqItemRefs.map(ref => ({
+    tokens: ref.tokens,
+    windows: flatGroups.slice(ref.first, ref.first + ref.count)
+      .map(group => ({start: group.start, window: group.window}))
+  }))
+
   const programs = partOrder.map(name => ({
     lines: partLines.get(name),
     vars: blockVars,
     partName: name,
     sequence: {cycle, occurrences: partOccurrences.get(name)}
   }))
-  return {programs, patternKeys: patternNames, patternFlashes}
+  return {programs, patternKeys: patternNames, patternFlashes, seqItemFlashes}
 }
 
 // Recursively substitutes variable references, mirroring ExpandVariables:
@@ -841,7 +892,7 @@ export function findAllActiveRanges(text, transport) {
   const ranges = []
 
   for (const block of parseBlocks(text)) {
-    const {programs, patternKeys, patternFlashes} = resolveBlockPrograms(block)
+    const {programs, patternKeys, patternFlashes, seqItemFlashes} = resolveBlockPrograms(block)
     if (programs.length === 0)
       continue // the C++ parser rejects this block; nothing plays
 
@@ -956,6 +1007,15 @@ export function findAllActiveRanges(text, transport) {
             ranges.push({from: token.from, to: token.to})
       }
     }
+
+    // Sequence line items flash while the groups they reference play.
+    for (const item of seqItemFlashes)
+      for (const window of item.windows)
+        if (pos >= window.start - 1e-9 && pos < window.start + window.window - 1e-9) {
+          for (const token of item.tokens)
+            ranges.push({from: token.from, to: token.to})
+          break
+        }
 
     for (const program of programs) {
       const {cycle, occurrences} = program.sequence

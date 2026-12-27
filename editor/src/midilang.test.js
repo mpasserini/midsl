@@ -342,11 +342,12 @@ test("successive pattern groups flash their tokens in turn", () => {
   const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
     .map(range => text.slice(range.from, range.to))
 
-  // pa's m1 flashes during bars 1-2, pb's bd during bars 3-4.
-  assert.deepEqual(at(0.5), ["m1"])
-  assert.deepEqual(at(1.5), ["m1"])
-  assert.deepEqual(at(2.5), ["bd"])
-  assert.deepEqual(at(3.5), ["bd"])
+  // pa's m1 flashes during bars 1-2, pb's bd during bars 3-4; the sequence
+  // line's own item tokens flash with them.
+  assert.deepEqual(at(0.5), ["m1", "pa"])
+  assert.deepEqual(at(1.5), ["m1", "pa"])
+  assert.deepEqual(at(2.5), ["bd", "pb"])
+  assert.deepEqual(at(3.5), ["bd", "pb"])
 })
 
 test("pattern repetitions flash at every copy", () => {
@@ -354,10 +355,10 @@ test("pattern repetitions flash at every copy", () => {
   const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
     .map(range => text.slice(range.from, range.to))
 
-  assert.deepEqual(at(0.5), ["a"])
-  assert.deepEqual(at(1.5), ["b"])
-  assert.deepEqual(at(2.5), ["a"])
-  assert.deepEqual(at(3.5), ["b"])
+  assert.deepEqual(at(0.5), ["a", "pa"])
+  assert.deepEqual(at(1.5), ["b", "pa"])
+  assert.deepEqual(at(2.5), ["a", "pa"])
+  assert.deepEqual(at(3.5), ["b", "pa"])
 })
 
 test("sequenced fields restart at each occurrence", () => {
@@ -366,11 +367,12 @@ test("sequenced fields restart at each occurrence", () => {
     .map(range => text.slice(range.from, range.to))
 
   // Cycle: group 1 (bd+mel, 1 bar), group 2 (mel, 1 bar). mel's 1-bar fields
-  // restart at every occurrence; bd's note line flashes only in group 1.
-  assert.deepEqual(at(0.1), ["36", "1"])
-  assert.deepEqual(at(1.1), ["1"])
-  assert.deepEqual(at(0.6), ["36", "3"])
-  assert.deepEqual(at(1.6), ["3"])
+  // restart at every occurrence; the sequence line's items flash with their
+  // groups.
+  assert.deepEqual(at(0.1), ["bd", "mel", "36", "1"])
+  assert.deepEqual(at(1.1), ["mel", "1"])
+  assert.deepEqual(at(0.6), ["bd", "mel", "36", "3"])
+  assert.deepEqual(at(1.6), ["mel", "3"])
 })
 
 test("part header, sequence and pattern lines tokenize cleanly", () => {
