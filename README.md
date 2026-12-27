@@ -45,6 +45,8 @@ For details on how to write sequences, look at the DSL reference linked in the n
 
 Prebuilt macOS VST3 and AudioUnit bundles are attached to [GitHub Releases](https://github.com/mpasserini/midsl/releases). The bundles are ad-hoc signed and not notarized; see the release notes for the Gatekeeper workaround.
 
+**Note for REAPER users:** use the **VST3** bundle only. REAPER does not enumerate AudioUnit MIDI-processor (`aumi`) plug-ins, so the AU bundle never appears in its FX list — a known host limitation, not a defect in the bundle (see [this JUCE forum discussion](https://forum.juce.com/t/au-midi-effect-solved/19510)). Hosts that support AU MIDI effects, such as Logic Pro or AUM, can load either format.
+
 Release builds are universal binaries that run natively on Apple Silicon and Intel Macs. They require **macOS 13 (Ventura) or newer** on either architecture. The version reported by the plug-in is defined in `config.h` and is bumped manually per release — see [Versioning](BUILD.md#versioning).
 
 ## Build on macOS
