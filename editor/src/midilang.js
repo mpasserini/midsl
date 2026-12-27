@@ -3,11 +3,20 @@ import {StreamLanguage} from "@codemirror/language"
 const scales = "ionian|maj|dorian|phrygian|lydian|mixolydian|aeolian|min|locrian"
 const scalePattern = new RegExp(`^(?:${scales})(?=[\\s,\\]*/]|$)`, "i")
 
+// Mirrors the C++ system keys used to detect variable definitions
+// (MidilangParser.h ResolveVariables). Note: 'note' is intentionally absent,
+// matching the C++ list; 'channel' is present.
+const cppSystemKeys = new Set([
+  "rhythm", "scale_degree", "velocity", "key", "octave", "scale",
+  "degree_shift", "transpose", "channel"
+])
+
 // Tokenizes the next token of a line from `rest` (the unconsumed remainder).
-// `key` is the current line's assignment key (null on the key itself). Returns
+// `key` is the current line's assignment key (null on the key itself). `vars`
+// holds the variable names defined so far (for rhythm references). Returns
 // {type, length} plus `key` when the token opens a new assignment. Pure, so
 // tests can drive it without a CodeMirror stream.
-export function scanToken(rest, key) {
+export function scanToken(rest, key, vars) {
   // Multi-part program separator: a line containing ONLY '---' (the parser
   // compares the whole trimmed line, so trailing text does not split blocks).
   if (key === null) {
@@ -49,9 +58,16 @@ export function scanToken(rest, key) {
     return {type: "number", length: number[0].length}
 
   if (key === "rhythm") {
-    const atom = rest.match(/^[xo-](?=[\s,\]*/]|$)/i)
+    // Rhythm atoms: x/o/- plus the multi-char aliases the parser accepts.
+    const atom = rest.match(/^(?:[xo.-]|rest|hold)(?=[\s,\]*/]|$)/i)
     if (atom)
       return {type: "atom", length: atom[0].length}
+    // A variable reference is a valid rhythm value; anything else undefined
+    // stays invalid. Names defined later in the document are only known to
+    // the tokenizer once the stream reaches them.
+    const ref = rest.match(/^[a-z_][a-z0-9_]*(?=[\s,\]*/]|$)/i)
+    if (ref)
+      return {type: vars && vars.has(ref[0].toLowerCase()) ? "atom" : "invalid", length: ref[0].length}
   }
 
   if (key === "key") {
@@ -95,80 +111,174 @@ export function tokenizeLine(line) {
 
 export const midilangLanguage = StreamLanguage.define({
   name: "midilang",
-  startState: () => ({key: null}),
+  startState: () => ({key: null, vars: new Set()}),
+  copyState: state => ({key: state.key, vars: new Set(state.vars)}),
   token(stream, state) {
-    if (stream.sol())
+    if (stream.sol()) {
       state.key = null
+      // Variables are scoped to one --- block, like the C++ parser.
+      if (/^---[ \t]*$/.test(stream.string))
+        state.vars.clear()
+    }
 
     if (stream.eatSpace())
       return null
 
-    const info = scanToken(stream.string.slice(stream.pos), state.key)
-    if (info.key !== undefined)
+    const info = scanToken(stream.string.slice(stream.pos), state.key, state.vars)
+    if (info.key !== undefined) {
       state.key = info.key
+      // Any non-system assignment key defines a variable (matching the C++
+      // variable resolution), usable as a rhythm reference further down.
+      if (!cppSystemKeys.has(info.key))
+        state.vars.add(info.key)
+    }
     stream.pos += info.length
     return info.type
   }
 })
 
-// Match the source locations used by the current C++ parser: the first rhythm
-// assignment, with a bracket sequence on the same line. Ranges list every leaf
-// token in DFS order (nested tokens included) so that the transport step —
-// the active leaf's source index — selects the exact token to flash.
-export function findRhythmRanges(text) {
-  const ranges = []
+// ---------------------------------------------------------------------------
+// Variable expansion
+// ---------------------------------------------------------------------------
+
+const kMaxLeaves = 4096
+const kMaxNesting = 32
+
+// Splits the document into `---` blocks and parses every assignment line.
+// Returns [{lines: [{key, parsed}], vars: Map}] with one entry per block, in
+// document order. Variables are scoped to their block, like the C++ parser.
+function parseBlocks(text) {
   const lines = text.split("\n")
+  const blocks = []
+  let block = null
+  let blockIndex = 0
   let offset = 0
-  let block = 0
-  let index = 0
+
+  const pushBlock = () => {
+    if (!block)
+      block = {blockIndex, lines: [], vars: new Map()}
+    blocks.push(block)
+    block = null
+    blockIndex++
+  }
 
   for (const line of lines) {
     const trimmed = line.trim()
     if (trimmed === "---") {
-      block++
-      index = 0
+      pushBlock()
       offset += line.length + 1
       continue
     }
-    if (/^rhythm(?![a-z0-9_])/i.test(trimmed)) {
-      const lineEnd = line.length
-      const openPos = line.indexOf("[")
-      if (openPos >= 0 && openPos < lineEnd) {
-        let depth = 0
-        let closePos = -1
-        for (let i = openPos; i < lineEnd; i++) {
-          if (line[i] === '[') depth++
-          else if (line[i] === ']') {
-            depth--
-            if (depth === 0) {
-              closePos = i
-              break
-            }
-          }
-        }
-
-        if (closePos >= 0) {
-          const isSpace = ch => ch === ' ' || ch === '\t' || ch === '\v' || ch === '\f' || ch === '\r' || ch === '\n' || ch === ','
-          let i = openPos + 1
-          while (i < closePos) {
-            if (line[i] === '[') {
-              i++
-              continue
-            }
-            if (line[i] === ']' || isSpace(line[i])) {
-              i++
-              continue
-            }
-            const start = i
-            while (i < closePos && line[i] !== '[' && line[i] !== ']' && !isSpace(line[i])) {
-              i++
-            }
-            ranges.push({from: offset + start, to: offset + i, block, index: index++})
-          }
-        }
-      }
+    if (!block)
+      block = {blockIndex, lines: [], vars: new Map()}
+    const parsed = parseLineValue(line, offset)
+    if (parsed) {
+      const entry = {key: parsed.key, parsed}
+      block.lines.push(entry)
+      // Later definitions win, like the C++ variable map.
+      if (!cppSystemKeys.has(parsed.key))
+        block.vars.set(parsed.key, parsed)
     }
     offset += line.length + 1
+  }
+  pushBlock()
+
+  return blocks
+}
+
+// Recursively substitutes variable references, mirroring ExpandVariables:
+// a reference leaf is replaced by a copy of the variable's root; modifiers
+// written on the reference override the variable's own. Reference sites are
+// accumulated in `refs` (the reference token's source ranges, including
+// chained references) so the window walk can flash them. Returns null when
+// the expansion is cyclic or too deep — the C++ parser rejects those
+// programs, so nothing would be applied or flashed anyway.
+function expandNode(node, vars, depth, namesOut) {
+  if (depth > kMaxNesting * 2)
+    return null
+
+  if (node.leaf) {
+    const target = vars.get(node.leaf.text)
+    if (!target)
+      return {leaf: node.leaf, children: [], parallel: [], repeat: node.repeat, span: node.span, refs: node.refs}
+
+    if (namesOut)
+      namesOut.add(node.leaf.text)
+    const inner = expandNode(target.root, vars, depth + 1, namesOut)
+    if (!inner)
+      return null
+    if (node.repeat > 1)
+      inner.repeat = node.repeat
+    if (node.span > 1)
+      inner.span = node.span
+    inner.refs = inner.refs.concat(node.refs, [{from: node.leaf.from, to: node.leaf.to}])
+    return inner
+  }
+
+  const out = {children: [], parallel: [], repeat: node.repeat, span: node.span, refs: node.refs}
+  for (const child of node.children) {
+    const expanded = expandNode(child, vars, depth + 1, namesOut)
+    if (!expanded)
+      return null
+    out.children.push(expanded)
+  }
+  for (const item of node.parallel) {
+    const expanded = expandNode(item, vars, depth + 1, namesOut)
+    if (!expanded)
+      return null
+    out.parallel.push(expanded)
+  }
+
+  return out
+}
+
+// Expands a block's parsed tree. Returns null on cyclic/over-deep references.
+// Names of all referenced variables are collected into `namesOut` so callers
+// can stop flashing the definitions on their own cycle.
+function expandParsed(parsed, vars, namesOut) {
+  return expandNode(parsed.root, vars, 0, namesOut)
+}
+
+// Leaf nodes of the expanded tree in DFS order (stacks first, then children;
+// repeats are NOT unrolled). This matches ConvertNode's sourceIndex order,
+// which is what the C++ transport step reports.
+function collectLeafNodes(node, out) {
+  if (out.length >= kMaxLeaves)
+    return
+  if (node.leaf) {
+    out.push(node)
+    return
+  }
+  for (const item of node.parallel)
+    collectLeafNodes(item, out)
+  for (const child of node.children)
+    collectLeafNodes(child, out)
+}
+
+// Match the source locations used by the current C++ parser. Ranges list the
+// rhythm tree's leaf tokens in DFS order — tokens on the rhythm line itself,
+// or, when the rhythm references variables, the tokens inside the variable
+// definitions — so the transport step (the active leaf's source index in the
+// expanded tree) selects the exact token to flash.
+export function findRhythmRanges(text) {
+  const ranges = []
+
+  for (const block of parseBlocks(text)) {
+    let index = 0
+    for (const {key, parsed} of block.lines) {
+      if (key !== "rhythm")
+        continue
+      const expanded = expandParsed(parsed, block.vars)
+      if (!expanded)
+        continue
+      const leaves = []
+      collectLeafNodes(expanded, leaves)
+      for (const leaf of leaves) {
+        if (index >= kMaxLeaves)
+          break
+        ranges.push({from: leaf.leaf.from, to: leaf.leaf.to, block: block.blockIndex, index: index++})
+      }
+    }
   }
 
   return ranges
@@ -231,16 +341,16 @@ function modPos(value, period) {
 }
 
 // Parses one assignment line's value into {key, valueStart, root, period}.
-// Returns null for comments, lines without a value, the rhythm line (flashed
-// exactly via its step), and anything malformed.
+// Returns null for comments, lines without a value, and anything malformed.
+// The rhythm line parses like any other: its leaves are x/o/- atoms, rhythm
+// aliases, or variable references; expansion and flashing are handled by the
+// callers.
 function parseLineValue(line, offset) {
   const keyMatch = line.match(/^[ \t]*([a-z_][a-z0-9_]*)/i)
   if (!keyMatch)
     return null
 
   const key = keyMatch[1].toLowerCase()
-  if (key === "rhythm")
-    return null
 
   const n = line.length
   const valueStart = keyMatch[0].length
@@ -263,7 +373,7 @@ function parseLineValue(line, offset) {
     let node
     if (line[i] === '[') {
       i++
-      node = {children: [], parallel: [], repeat: 1, span: 1}
+      node = {children: [], parallel: [], repeat: 1, span: 1, refs: []}
       while (true) {
         skipH()
         if (i >= n)
@@ -289,7 +399,7 @@ function parseLineValue(line, offset) {
         if (group.length === 1)
           node.children.push(group[0])
         else
-          node.children.push({children: [], parallel: group, repeat: 1, span: 1})
+          node.children.push({children: [], parallel: group, repeat: 1, span: 1, refs: []})
       }
     } else {
       const start = i
@@ -297,7 +407,7 @@ function parseLineValue(line, offset) {
         i++
       if (i === start)
         return null
-      node = {leaf: {from: offset + start, to: offset + i}, children: [], parallel: [], repeat: 1, span: 1}
+      node = {leaf: {from: offset + start, to: offset + i, text: line.slice(start, i)}, children: [], parallel: [], repeat: 1, span: 1, refs: []}
     }
 
     // Trailing '* n' / '/ n' modifiers.
@@ -345,25 +455,33 @@ function parseLineValue(line, offset) {
     let spanSum = 0
     for (const item of top)
       spanSum += clampFactor(item.span)
-    root = {children: top, parallel: [], repeat: 1, span: spanSum}
+    root = {children: top, parallel: [], repeat: 1, span: spanSum, refs: []}
   }
 
   return {key, valueStart, root, period: clampFactor(root.span)}
 }
 
-// Collects every leaf's time window [startBar, endBar) within the node's
-// duration, mirroring the C++ CollectBounds walk (DFS order, stacks share
-// their slot's window).
-function collectLeafWindows(node, startBar, durationBar, out) {
+// Recursively collects every leaf's time window [startBar, endBar) within the
+// node's duration, mirroring the C++ CollectBounds walk (DFS order, stacks share
+// their slot's window). Reference sites (variable references expanded into the
+// tree) are collected into `refsOut` as well: the site's window is the window
+// of the node that replaced it, so the reference token flashes whenever any of
+// its instances is active.
+function collectLeafWindows(node, startBar, durationBar, out, refsOut) {
   const repeat = clampFactor(node.repeat)
   const instDur = durationBar / repeat
 
   for (let rep = 0; rep < repeat; rep++) {
     const repStart = startBar + rep * instDur
 
+    if (refsOut && node.refs) {
+      for (const ref of node.refs)
+        refsOut.push({from: ref.from, to: ref.to, start: repStart, end: repStart + instDur})
+    }
+
     if (node.parallel.length > 0) {
       for (const item of node.parallel)
-        collectLeafWindows(item, repStart, instDur, out)
+        collectLeafWindows(item, repStart, instDur, out, refsOut)
       continue
     }
 
@@ -382,16 +500,21 @@ function collectLeafWindows(node, startBar, durationBar, out) {
     let pos = repStart
     for (const child of node.children) {
       const childDur = clampFactor(child.span) * base
-      collectLeafWindows(child, pos, childDur, out)
+      collectLeafWindows(child, pos, childDur, out, refsOut)
       pos += childDur
     }
   }
 }
 
 // Active token ranges for every assignment line at the transport position.
-// The rhythm line is excluded: it flashes exactly via transportRange.
-// Scale definitions (semitone interval arrays or scale variables) do not advance
-// step-by-step; instead, their intervals light up when those scale degrees are played.
+// The rhythm line's leaf tokens are excluded: they flash exactly via the
+// step reported by C++ (transportRanges). Variable references are expanded
+// into the referencing line's timeline, so tokens inside variable definitions
+// flash only while their instance is active, and the definitions themselves
+// no longer flash on their own cycle. Reference tokens flash on the
+// referencing line during their slice. Scale lines are not expanded: scale
+// definitions (semitone interval arrays or scale variables) do not advance
+// step-by-step.
 export function findAllActiveRanges(text, transport) {
   if (!transport || !transport.playing || transport.revision < 0)
     return []
@@ -401,78 +524,76 @@ export function findAllActiveRanges(text, transport) {
   if (!hasAbsBar && !hasBarProgress)
     return []
 
-  const lines = text.split("\n")
-  const parsedLines = []
-  let offset = 0
-  const scaleVarNames = new Set()
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//")) {
-      const parsed = parseLineValue(line, offset)
-      if (parsed) {
-        parsedLines.push({key: parsed.key, line, offset, parsed})
-        if (parsed.key === "scale") {
-          const valPart = line.slice(parsed.valueStart).trim().toLowerCase()
-          if (/^[a-z_][a-z0-9_]*$/.test(valPart)) {
-            scaleVarNames.add(valPart)
-          }
-        }
-      }
-    }
-    offset += line.length + 1
-  }
-
-  const systemKeys = new Set(["rhythm", "scale_degree", "key", "octave", "velocity", "degree_shift", "transpose", "scale"])
-
-  for (const pl of parsedLines) {
-    if (!systemKeys.has(pl.key)) {
-      const windows = []
-      collectLeafWindows(pl.parsed.root, 0., pl.parsed.period, windows)
-      if (windows.length > 0) {
-        const firstVal = text.slice(windows[0].from, windows[0].to).trim()
-        if (firstVal === "0" || pl.key.includes("scale")) {
-          scaleVarNames.add(pl.key)
-        }
-      }
-    }
-  }
-
-  const activeScaleDegrees = []
-  for (const pl of parsedLines) {
-    if (pl.key === "scale_degree") {
-      const pos = hasAbsBar ? modPos(transport.absBar, pl.parsed.period) : transport.barProgress * pl.parsed.period
-      const windows = []
-      collectLeafWindows(pl.parsed.root, 0., pl.parsed.period, windows)
-      for (const window of windows) {
-        if (pos >= window.start - 1e-9 && pos < window.end - 1e-9) {
-          const valStr = text.slice(window.from, window.to).trim()
-          const numMatch = valStr.match(/^(-?\d+)/)
-          if (numMatch) {
-            activeScaleDegrees.push(parseInt(numMatch[1], 10))
-          }
-        }
-      }
-    }
-  }
-  if (activeScaleDegrees.length === 0) {
-    activeScaleDegrees.push(1)
-  }
+  // Lines that never flash by window: rhythm leaves flash via their reported
+  // step instead. 'note' and 'channel' lines do flash, as before.
+  const flashSystemKeys = new Set([
+    "rhythm", "scale_degree", "key", "octave", "velocity", "degree_shift", "transpose", "scale"
+  ])
 
   const ranges = []
 
-  for (const pl of parsedLines) {
-    const isScaleDef = scaleVarNames.has(pl.key)
-    if (isScaleDef) {
-      // Custom scale definitions do not flash.
-      continue
-    } else if (pl.key !== "rhythm") {
-      const pos = hasAbsBar ? modPos(transport.absBar, pl.parsed.period) : transport.barProgress * pl.parsed.period
-      const windows = []
-      collectLeafWindows(pl.parsed.root, 0., pl.parsed.period, windows)
-      for (const window of windows) {
-        if (pos >= window.start - 1e-9 && pos < window.end - 1e-9)
-          ranges.push({from: window.from, to: window.to})
+  for (const block of parseBlocks(text)) {
+    const scaleVarNames = new Set()
+    for (const {key, parsed} of block.lines) {
+      if (key === "scale") {
+        const valPart = text.slice(parsed.valueStart).trim().toLowerCase()
+        if (/^[a-z_][a-z0-9_]*$/.test(valPart))
+          scaleVarNames.add(valPart)
+      }
+    }
+    for (const {key, parsed} of block.lines) {
+      if (!flashSystemKeys.has(key)) {
+        const windows = []
+        collectLeafWindows(parsed.root, 0., parsed.period, windows)
+        if (windows.length > 0) {
+          const firstVal = text.slice(windows[0].from, windows[0].to).trim()
+          if (firstVal === "0" || key.includes("scale"))
+            scaleVarNames.add(key)
+        }
+      }
+    }
+
+    // Expand every flashed line, collecting the names of all referenced
+    // variables; their definition lines are flashed through the referencing
+    // lines instead of on their own cycle. Scale lines keep their unexpanded
+    // trees (scales are not sequences in time).
+    const referenced = new Set()
+    const entries = []
+    for (const {key, parsed} of block.lines) {
+      if (key === "scale") {
+        entries.push({key, root: parsed.root, period: parsed.period})
+        continue
+      }
+      const root = expandParsed(parsed, block.vars, referenced)
+      entries.push(root ? {key, root, period: clampFactor(root.span)} : null)
+    }
+
+    for (const entry of entries) {
+      if (!entry)
+        continue
+      const {key, root, period} = entry
+      if (scaleVarNames.has(key) || referenced.has(key))
+        continue
+
+      const pos = hasAbsBar ? modPos(transport.absBar, period) : transport.barProgress * period
+      const refs = []
+
+      if (key === "rhythm") {
+        // Rhythm leaves flash via the reported step (transportRanges); only
+        // the reference sites flash here, following the tempo.
+        collectLeafWindows(root, 0., period, [], refs)
+      } else {
+        const windows = []
+        collectLeafWindows(root, 0., period, windows, refs)
+        for (const window of windows) {
+          if (pos >= window.start - 1e-9 && pos < window.end - 1e-9)
+            ranges.push({from: window.from, to: window.to})
+        }
+      }
+
+      for (const ref of refs) {
+        if (pos >= ref.start - 1e-9 && pos < ref.end - 1e-9)
+          ranges.push({from: ref.from, to: ref.to})
       }
     }
   }

@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import {findRhythmRanges, findAllActiveRanges, transportRange, transportRanges, tokenizeLine} from "./midilang.js"
+import {findRhythmRanges, findAllActiveRanges, scanToken, transportRange, transportRanges, tokenizeLine} from "./midilang.js"
 
 const program = "rhythm [x o x x]\nscale_degree [1 2 3 5]\n"
 
@@ -19,9 +19,14 @@ test("handles compact brackets and case-insensitive assignment names", () => {
 
 test("returns no ranges for missing or malformed rhythm assignments", () => {
   assert.deepEqual(findRhythmRanges("scale_degree [1 2]"), [])
-  assert.deepEqual(findRhythmRanges("rhythm x o"), [])
   assert.deepEqual(findRhythmRanges("rhythm []"), [])
   assert.deepEqual(findRhythmRanges("rhythm [x o\nscale_degree [1]"), [])
+})
+
+test("finds bare rhythm tokens without brackets", () => {
+  const text = "rhythm x o"
+  const ranges = findRhythmRanges(text)
+  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "o"])
 })
 
 test("selects the current transport token, including rests", () => {
@@ -36,8 +41,7 @@ test("handles nested rhythm brackets correctly", () => {
   assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "o", "x", "o", "o", "o", "o", "o", "o"])
 })
 
-test("flashes every block's rhythm token across --- separators", () => {
-  const text = "note 36\nrhythm [x o x o]\nchannel 10\n---\nnote 37\nrhythm [o [x x] o x]\nchannel 10\n---\nnote 38\nrhythm [o x o x]\nchannel 10\n"
+test("flashes every block's rhythm token across --- separators", () => {  const text = "note 36\nrhythm [x o x o]\nchannel 10\n---\nnote 37\nrhythm [o [x x] o x]\nchannel 10\n---\nnote 38\nrhythm [o x o x]\nchannel 10\n"
   const ranges = findRhythmRanges(text)
   assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)),
     ["x", "o", "x", "o", "o", "x", "x", "o", "x", "o", "x", "o", "x"])
@@ -47,6 +51,94 @@ test("flashes every block's rhythm token across --- separators", () => {
   const active = transportRanges(text, ranges, {playing: true, steps: [3, 2, 1], revision: 2})
     .map(range => text.slice(range.from, range.to))
   assert.deepEqual(active, ["o", "x", "x"])
+})
+
+// ---------------------------------------------------------------------------
+// Variable references
+// ---------------------------------------------------------------------------
+
+const variableProgram = "a [x x]\nb [x x]\nrhythm a b\n"
+
+test("findRhythmRanges resolves variable references to their definition tokens", () => {
+  const ranges = findRhythmRanges(variableProgram)
+  assert.deepEqual(ranges.map(range => variableProgram.slice(range.from, range.to)), ["x", "x", "x", "x"])
+  assert.deepEqual(ranges.map(range => range.from), [3, 5, 11, 13])
+  assert.deepEqual(ranges.map(range => range.index), [0, 1, 2, 3])
+})
+
+test("rhythm step selects the definition token whose turn it is", () => {
+  const ranges = findRhythmRanges(variableProgram)
+  // Second half of the bar: the rhythm plays b's first token.
+  const active = transportRanges(variableProgram, ranges, {playing: true, steps: [2], revision: 2})
+    .map(range => variableProgram.slice(range.from, range.to))
+  assert.deepEqual(active, ["x"])
+  // Ranges carry the block for multi-part programs.
+  assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0])
+})
+
+test("rhythm references flash on the rhythm line following the tempo", () => {
+  const at = progress => findAllActiveRanges(variableProgram, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => variableProgram.slice(range.from, range.to))
+
+  // `rhythm a b` is a two-bar cycle: a plays during bar 1, b during bar 2.
+  assert.deepEqual(at(0.1), ["a"])
+  assert.deepEqual(at(0.6), ["a"])
+  assert.deepEqual(at(1.6), ["b"])
+  assert.deepEqual(at(1.8), ["b"])
+})
+
+test("referenced definitions no longer flash on their own cycle", () => {
+  // a's second token covers [0.5, 1) on the definition's own cycle, and b's
+  // tokens cover the same windows; neither may flash there.
+  const at = progress => findAllActiveRanges(variableProgram, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => variableProgram.slice(range.from, range.to))
+  assert.deepEqual(at(0.1), ["a"])
+  assert.deepEqual(at(1.6), ["b"])
+})
+
+test("reference spans propagate to the reference flash windows", () => {
+  const text = "a [x x]\nb [x x]\nrhythm a b / 4\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  // Each reference occupies two bars of the four-bar cycle.
+  assert.deepEqual(at(0.5), ["a"])
+  assert.deepEqual(at(2.5), ["b"])
+})
+
+test("variables referenced from other fields flash on that field's timeline", () => {
+  const text = "a [1 2 3 4]\nscale_degree a b\nb [5 6]\nrhythm [x x x x]\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  // scale_degree a b spans two bars: a's degrees cover bar 1, b's bar 2, and
+  // the reference tokens flash during their own slice.
+  assert.deepEqual(at(0.1), ["1", "a"])
+  assert.deepEqual(at(0.4), ["2", "a"])
+  assert.deepEqual(at(1.6), ["6", "b"])
+  // The definitions do not flash on their own cycle.
+  assert.equal(at(0.1).includes("3"), false)
+})
+
+test("unreferenced variables keep flashing on their own cycle", () => {
+  const text = "a [x x]\nrhythm [x o x o]\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  assert.deepEqual(at(0.1), ["x"])
+  assert.deepEqual(at(0.6), ["x"])
+})
+
+test("chained variable references expand transitively", () => {
+  const text = "a [x x]\nb [a a]\nrhythm b\n"
+  const ranges = findRhythmRanges(text)
+  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "x", "x", "x"])
+  // All four leaves come from a's definition.
+  assert.deepEqual(ranges.map(range => range.from), [3, 5, 3, 5])
+})
+
+test("cyclic variable references produce no ranges", () => {
+  assert.deepEqual(findRhythmRanges("a b\nb a\nrhythm a\n"), [])
 })
 
 test("findAllActiveRanges flashes the active token on every line", () => {
@@ -153,6 +245,16 @@ test("malformed values are still marked invalid", () => {
     ["y", "z"])
   assert.deepEqual(tokenizeLine("scale_degree [1a]").filter(t => t.type === "invalid").map(t => t.text),
     ["1", "a"])
+})
+
+test("rhythm variable references and aliases tokenize as atoms", () => {
+  const vars = new Set(["a", "b"])
+  assert.equal(scanToken("a", "rhythm", vars).type, "atom")
+  assert.equal(scanToken("b ", "rhythm", vars).type, "atom")
+  assert.equal(scanToken("q", "rhythm", vars).type, "invalid")
+  assert.equal(scanToken("rest", "rhythm", vars).type, "atom")
+  assert.equal(scanToken("hold", "rhythm", vars).type, "atom")
+  assert.equal(scanToken(".", "rhythm", vars).type, "atom")
 })
 
 test("zero is invalid as a scale degree, everywhere else it stays a number", () => {

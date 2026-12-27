@@ -18,7 +18,7 @@ transpose 0
 channel 1
 ```
 
-You should change from rhythm o to e.g. [x x o x]. After editing the text, press **Apply**, or **Cmd+Enter** on macOS / **Ctrl+Enter** on Windows, to parse and activate the new program immediately. Clearing the text and applying it disables new generated notes. An invalid program also disables new generated notes rather than restoring the previous valid program. The editor highlights syntax and flashes the rhythm token for the current transport step; this transport highlight pauses while the text has unapplied changes.
+You should change from rhythm o to e.g. [x x o x]. After editing the text, press **Apply**, or **Cmd+Enter** on macOS / **Ctrl+Enter** on Windows, to parse and activate the new program immediately. Clearing the text and applying it disables new generated notes. An invalid program also disables new generated notes rather than restoring the previous valid program. The editor highlights syntax and flashes the rhythm token for the current transport step; this transport highlight pauses while the text has unapplied changes. When the rhythm references variables, the reference tokens flash following the tempo, and the tokens inside the referenced definitions flash only while it is their turn to play.
 
 ## Assignments and defaults
 

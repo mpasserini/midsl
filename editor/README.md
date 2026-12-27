@@ -34,6 +34,8 @@ The WebView exposes `window.midilang` with these functions:
 - `requestApply()`: send the current text to C++ for parsing and activation.
 - `key(name, shift)`: replay a navigation key (arrow, Home/End, PageUp/PageDown) as if pressed in the editor. Hosts that route keyboard input to the plugin instead of the web view (REAPER's VST3 wrapper with "Send all keyboard input to plugin") forward these through `MIDSL::OnKeyDown`, which calls this function.
 
+The transport flash maps the C++ step — the active leaf's index in the expanded rhythm tree — onto the matching source token. Rhythm lines made of variable references therefore flash the tokens inside the definitions in turn, while the reference tokens on the rhythm line flash by time window (all lines with references behave this way). Variable definitions referenced by a flashing line no longer flash on their own cycle.
+
 The native Apply button calls `requestApply()`. Cmd+Enter on macOS or Ctrl+Enter on Windows does the same. Unapplied edits clear the transport decoration so it cannot highlight stale source offsets.
 
 On the audio thread, `ProcessBlock()` only publishes atomics for the transport-running state and current rhythm step. `OnIdle()` reads them on the UI thread and evaluates JavaScript only when the step, playing state, or program revision changes.
