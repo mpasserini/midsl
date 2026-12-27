@@ -28,8 +28,8 @@ Note: If your DAW of choice is Reaper, I recommend clicking on "+" on the Plugin
 
 Watch the full **video tutorial on Youtube** by clicking the picture below:
 
-<a href="https://youtu.be/GjfhwtmsQ2Q">
-  <img src="https://img.youtube.com/vi/GjfhwtmsQ2Q/hqdefault.jpg"
+<a href="https://youtu.be/3n8CxyvnZCk">
+  <img src="https://img.youtube.com/vi/3n8CxyvnZCk/hqdefault.jpg"
        alt="Watch the video tutorial" width="180">
 </a>
 
