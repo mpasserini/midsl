@@ -226,7 +226,7 @@ test("stack commas, modifiers, separators and comments get their token types", (
     ["propertyName", "punctuation", "string", "string", "string", "string", "punctuation", "operator"])
 
   assert.deepEqual(tokenizeLine("melody [1 2] / 2").map(t => t.type),
-    ["propertyName", "punctuation", "number", "number", "punctuation", "operator"])
+    ["variableName", "punctuation", "number", "number", "punctuation", "operator"])
 
   assert.deepEqual(tokenizeLine("---"), [{text: "---", type: "keyword"}])
   // Only a lone '---' splits blocks; trailing text makes the dashes junk.
@@ -266,6 +266,17 @@ test("zero is invalid as a scale degree, everywhere else it stays a number", () 
   assert.deepEqual(tokenizeLine("degree_shift 0").map(t => t.type), ["propertyName", "number"])
   assert.deepEqual(tokenizeLine("velocity 0").map(t => t.type), ["propertyName", "number"])
   assert.deepEqual(tokenizeLine("rhythm 0").map(t => t.type), ["propertyName", "number"])
+})
+
+test("system keys color differently from user-defined names", () => {
+  // System field keys stay propertyName (cyan).
+  assert.equal(tokenizeLine("rhythm x")[0].type, "propertyName")
+  assert.equal(tokenizeLine("channel 1")[0].type, "propertyName")
+  // Variable and pattern definitions are user names.
+  assert.equal(tokenizeLine("my_degrees [1 3]")[0].type, "variableName")
+  assert.equal(tokenizeLine("pa m1,bd")[0].type, "variableName")
+  // Part headers are labels, the sequence keyword stays a keyword.
+  assert.equal(scanToken("sequence", null, new Set()).type, "keyword")
 })
 
 // ---------------------------------------------------------------------------
@@ -377,7 +388,7 @@ test("sequenced fields restart at each occurrence", () => {
 
 test("part header, sequence and pattern lines tokenize cleanly", () => {
   const vars = new Set(["bd", "mel", "pat"])
-  assert.deepEqual(tokenizeLine("bd:").map(t => t.type), ["propertyName", "punctuation"])
+  assert.deepEqual(tokenizeLine("bd:").map(t => t.type), ["variableName", "punctuation"])
   assert.equal(scanToken("sequence", null, vars).type, "keyword")
   assert.equal(scanToken("bd", "sequence", vars).type, "atom")
   assert.equal(scanToken("zz", "sequence", vars).type, "invalid")

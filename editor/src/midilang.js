@@ -33,9 +33,13 @@ export function scanToken(rest, key, vars) {
   if (key === null) {
     const keyMatch = rest.match(/^[a-z_][a-z0-9_]*/i)
     if (keyMatch) {
-      // 'sequence' is the reserved arrangement keyword.
-      const type = keyMatch[0].toLowerCase() === "sequence" ? "keyword" : "propertyName"
-      return {type, length: keyMatch[0].length, key: keyMatch[0].toLowerCase()}
+      const lower = keyMatch[0].toLowerCase()
+      // 'sequence' is the reserved arrangement keyword; system field keys
+      // (rhythm, key, ...) color differently from user-defined names
+      // (variables and patterns).
+      const type = lower === "sequence" ? "keyword"
+        : cppSystemKeys.has(lower) ? "propertyName" : "variableName"
+      return {type, length: keyMatch[0].length, key: lower}
     }
   }
 

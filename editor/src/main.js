@@ -22,7 +22,10 @@ const transportDecorations = StateField.define({
 })
 
 const highlight = HighlightStyle.define([
+  // System field keys (rhythm, key, octave, ...).
   {tag: tags.propertyName, color: "#7dcfff"},
+  // User-defined names (variables and patterns).
+  {tag: tags.variableName, color: "#c0caf5"},
   // Part headers (`name:` lines). The vendored @lezer/highlight has no
   // 'label' tag, so the heading tag is used instead.
   {tag: tags.heading3, color: "#7aa2f7", fontWeight: "700"},
