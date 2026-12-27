@@ -32,8 +32,18 @@ export function scanToken(rest, key, vars) {
 
   if (key === null) {
     const keyMatch = rest.match(/^[a-z_][a-z0-9_]*/i)
-    if (keyMatch)
-      return {type: "propertyName", length: keyMatch[0].length, key: keyMatch[0].toLowerCase()}
+    if (keyMatch) {
+      // 'sequence' is the reserved arrangement keyword.
+      const type = keyMatch[0].toLowerCase() === "sequence" ? "keyword" : "propertyName"
+      return {type, length: keyMatch[0].length, key: keyMatch[0].toLowerCase()}
+    }
+  }
+
+  // A part header's colon (`name:` alone on a line) is punctuation.
+  if (key !== null) {
+    const colon = rest.match(/^[ \t]*:/)
+    if (colon)
+      return {type: "punctuation", length: colon[0].length}
   }
 
   const ch = rest[0]
@@ -85,6 +95,14 @@ export function scanToken(rest, key, vars) {
       return {type: "keyword", length: ident[0].length}
   }
 
+  // Bare identifiers on non-system lines (variable chains, pattern
+  // definitions, sequence items) name variables, parts or patterns.
+  if (key !== null && !cppSystemKeys.has(key)) {
+    const ref = rest.match(/^[a-z_][a-z0-9_]*(?=[\s,\]*/]|$)/i)
+    if (ref)
+      return {type: vars && vars.has(ref[0].toLowerCase()) ? "atom" : "invalid", length: ref[0].length}
+  }
+
   return {type: "invalid", length: 1}
 }
 
@@ -111,14 +129,22 @@ export function tokenizeLine(line) {
 
 export const midilangLanguage = StreamLanguage.define({
   name: "midilang",
-  startState: () => ({key: null, vars: new Set()}),
-  copyState: state => ({key: state.key, vars: new Set(state.vars)}),
+  startState: () => ({key: null, vars: new Set(), headerKey: null}),
+  copyState: state => ({key: state.key, vars: new Set(state.vars), headerKey: state.headerKey}),
   token(stream, state) {
     if (stream.sol()) {
       state.key = null
+      state.headerKey = null
       // Variables are scoped to one --- block, like the C++ parser.
       if (/^---[ \t]*$/.test(stream.string))
         state.vars.clear()
+      // A part header (`name:` alone on a line) makes the part name usable
+      // in pattern and sequence lines, like a variable reference.
+      const header = stream.string.match(/^[ \t]*([a-z_][a-z0-9_]*)[ \t]*:[ \t]*$/i)
+      if (header) {
+        state.vars.add(header[1].toLowerCase())
+        state.headerKey = header[1].toLowerCase()
+      }
     }
 
     if (stream.eatSpace())
@@ -133,7 +159,7 @@ export const midilangLanguage = StreamLanguage.define({
         state.vars.add(info.key)
     }
     stream.pos += info.length
-    return info.type
+    return state.headerKey && info.key === state.headerKey ? "label" : info.type
   }
 })
 
@@ -145,21 +171,24 @@ const kMaxLeaves = 4096
 const kMaxNesting = 32
 
 // Splits the document into `---` blocks and parses every assignment line.
-// Returns [{lines: [{key, parsed}], vars: Map}] with one entry per block, in
-// document order. Variables are scoped to their block, like the C++ parser.
+// Returns [{lines: [{key, parsed, part}], vars: Map, parts: [names]}] with
+// one entry per block, in document order. Variables are scoped to their
+// block, like the C++ parser; a `name:` header opens a part.
 function parseBlocks(text) {
   const lines = text.split("\n")
   const blocks = []
   let block = null
   let blockIndex = 0
   let offset = 0
+  let currentPart = null
 
   const pushBlock = () => {
     if (!block)
-      block = {blockIndex, lines: [], vars: new Map()}
+      block = {blockIndex, lines: [], vars: new Map(), parts: []}
     blocks.push(block)
     block = null
     blockIndex++
+    currentPart = null
   }
 
   for (const line of lines) {
@@ -170,13 +199,25 @@ function parseBlocks(text) {
       continue
     }
     if (!block)
-      block = {blockIndex, lines: [], vars: new Map()}
+      block = {blockIndex, lines: [], vars: new Map(), parts: []}
+
+    const header = line.match(/^[ \t]*([a-z_][a-z0-9_]*)[ \t]*:[ \t]*$/i)
+    if (header) {
+      // Duplicates are kept: resolveBlockPrograms rejects them, like the
+      // C++ "defined more than once" error.
+      block.parts.push(header[1].toLowerCase())
+      currentPart = header[1].toLowerCase()
+      offset += line.length + 1
+      continue
+    }
+
     const parsed = parseLineValue(line, offset)
     if (parsed) {
-      const entry = {key: parsed.key, parsed}
+      const entry = {key: parsed.key, parsed, part: currentPart}
       block.lines.push(entry)
-      // Later definitions win, like the C++ variable map.
-      if (!cppSystemKeys.has(parsed.key))
+      // Later definitions win, like the C++ variable map. 'sequence' is a
+      // reserved directive, not a variable.
+      if (!cppSystemKeys.has(parsed.key) && parsed.key !== "sequence")
         block.vars.set(parsed.key, parsed)
     }
     offset += line.length + 1
@@ -184,6 +225,218 @@ function parseBlocks(text) {
   pushBlock()
 
   return blocks
+}
+
+// ---------------------------------------------------------------------------
+// Program resolution (mirrors the C++ ParseProgramSetImpl)
+// ---------------------------------------------------------------------------
+
+// Resolves one block into the programs that play, in the C++ program order:
+// without a sequence line, the implicit top-level program (if it has field
+// assignments) followed by one program per part; with a sequence line, one
+// program per referenced part, ordered by first appearance in the flattened
+// groups. Each program carries the part's lines, the block's variables, and
+// (for sequenced programs) its occurrence windows within the cycle. Returns
+// {programs, patternKeys}; programs is empty when the C++ parser would
+// reject the block (nothing plays, so nothing should flash).
+function resolveBlockPrograms(block) {
+  const partNames = block.parts
+  if (new Set(partNames).size !== partNames.length)
+    return {programs: [], patternKeys: new Set()}
+
+  const partLines = new Map(partNames.map(name => [name, []]))
+  const implicitLines = []
+  const sequenceEntries = []
+  for (const entry of block.lines) {
+    if (entry.key === "sequence") {
+      sequenceEntries.push(entry)
+      continue
+    }
+    if (entry.part && partLines.has(entry.part))
+      partLines.get(entry.part).push(entry)
+    else
+      implicitLines.push(entry)
+  }
+  if (sequenceEntries.length > 1)
+    return {programs: [], patternKeys: new Set()}
+
+  // Bare-form pattern classification: a non-system definition whose leaves
+  // all name known parts or patterns (fixed point, order independent).
+  const patternNames = new Set()
+  const patternEntries = new Map()
+  const leafTexts = (node, out) => {
+    if (node.leaf) {
+      out.push(node.leaf.text.toLowerCase())
+      return
+    }
+    for (const item of node.parallel)
+      leafTexts(item, out)
+    for (const child of node.children)
+      leafTexts(child, out)
+  }
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const entry of block.lines) {
+      if (entry.key === "sequence" || patternEntries.has(entry.key))
+        continue
+      if (cppSystemKeys.has(entry.key))
+        continue
+      const texts = []
+      leafTexts(entry.parsed.root, texts)
+      if (texts.length === 0)
+        continue
+      let allKnown = true
+      for (const t of texts) {
+        if (!partNames.includes(t) && !patternNames.has(t)) {
+          allKnown = false
+          break
+        }
+      }
+      if (allKnown) {
+        patternEntries.set(entry.key, entry)
+        patternNames.add(entry.key)
+        changed = true
+      }
+    }
+  }
+
+  // Name conflicts and duplicate pattern definitions mirror C++ errors.
+  for (const name of patternNames) {
+    if (partNames.includes(name))
+      return {programs: [], patternKeys: patternNames}
+  }
+  const patternKeyCounts = new Map()
+  for (const entry of block.lines) {
+    if (patternEntries.has(entry.key))
+      patternKeyCounts.set(entry.key, (patternKeyCounts.get(entry.key) || 0) + 1)
+  }
+  for (const count of patternKeyCounts.values()) {
+    if (count > 1)
+      return {programs: [], patternKeys: patternNames}
+  }
+
+  // Variables available to this block, minus pattern definitions.
+  const blockVars = new Map()
+  for (const [key, parsed] of block.vars) {
+    if (!patternEntries.has(key))
+      blockVars.set(key, parsed)
+  }
+
+  if (sequenceEntries.length === 0) {
+    if (patternEntries.size > 0)
+      return {programs: [], patternKeys: patternNames} // C++ requires a sequence line
+    const programs = []
+    if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
+      programs.push({lines: implicitLines, vars: blockVars, partName: null, sequence: null})
+    for (const name of partNames) {
+      const lines = partLines.get(name)
+      if (lines.length === 0)
+        return {programs: [], patternKeys: patternNames} // empty part
+      programs.push({lines, vars: blockVars, partName: name, sequence: null})
+    }
+    return {programs, patternKeys: patternNames}
+  }
+
+  // Sequence path: a part's period is its (expanded) rhythm's root span.
+  const partPeriod = new Map()
+  for (const name of partNames) {
+    const rhythmEntry = partLines.get(name).find(entry => entry.key === "rhythm")
+    if (!rhythmEntry)
+      return {programs: [], patternKeys: patternNames}
+    const expanded = expandParsed(rhythmEntry.parsed, blockVars)
+    if (!expanded)
+      return {programs: [], patternKeys: patternNames}
+    partPeriod.set(name, clampFactor(expanded.span))
+  }
+  if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
+    return {programs: [], patternKeys: patternNames} // fields must live in parts
+
+  // Flatten the sequence tree into ordered groups of part references.
+  const flatGroups = []
+  const appendNameRef = (name, repeat, visiting) => {
+    if (partPeriod.has(name)) {
+      flatGroups.push({items: [{name, repeat}]})
+      return true
+    }
+    const patternEntry = patternEntries.get(name)
+    if (!patternEntry || visiting.has(name))
+      return false
+    visiting.add(name)
+    const before = flatGroups.length
+    if (!appendGroupsFrom(patternEntry.parsed.root, visiting)) {
+      visiting.delete(name)
+      return false
+    }
+    visiting.delete(name)
+    for (let r = 1; r < repeat; r++) {
+      const added = flatGroups.slice(before)
+      if (flatGroups.length + added.length > 4096)
+        return false
+      flatGroups.push(...added)
+    }
+    return true
+  }
+  const appendGroupsFrom = (node, visiting) => {
+    if (node.leaf)
+      return appendNameRef(node.leaf.text.toLowerCase(), clampFactor(node.repeat), visiting)
+    if (node.parallel.length > 0) {
+      // A parallel group may only contain parts.
+      const items = []
+      for (const item of node.parallel) {
+        if (!item.leaf)
+          return false
+        const name = item.leaf.text.toLowerCase()
+        if (!partPeriod.has(name))
+          return false
+        items.push({name, repeat: clampFactor(item.repeat)})
+      }
+      flatGroups.push({items})
+      return true
+    }
+    for (const child of node.children)
+      if (!appendGroupsFrom(child, visiting))
+        return false
+    return true
+  }
+
+  const seqRoot = sequenceEntries[0].parsed.root
+  if (!appendGroupsFrom(seqRoot, new Set()) || flatGroups.length === 0)
+    return {programs: [], patternKeys: patternNames}
+
+  // Group windows and per-part occurrences; cycle anchored at bar 0.
+  let cycle = 0
+  const partOccurrences = new Map()
+  const partOrder = []
+  for (const group of flatGroups) {
+    let window = 1
+    for (const item of group.items)
+      window = Math.max(window, partPeriod.get(item.name) * item.repeat)
+    if (cycle + window > 1000)
+      return {programs: [], patternKeys: patternNames}
+    for (const item of group.items) {
+      if (!partOccurrences.has(item.name)) {
+        partOccurrences.set(item.name, [])
+        partOrder.push(item.name)
+      }
+      partOccurrences.get(item.name).push({start: cycle, window})
+    }
+    cycle += window
+  }
+
+  // Every part must be used, mirroring the C++ unused-part error.
+  for (const name of partNames) {
+    if (!partOccurrences.has(name))
+      return {programs: [], patternKeys: patternNames}
+  }
+
+  const programs = partOrder.map(name => ({
+    lines: partLines.get(name),
+    vars: blockVars,
+    partName: name,
+    sequence: {cycle, occurrences: partOccurrences.get(name)}
+  }))
+  return {programs, patternKeys: patternNames}
 }
 
 // Recursively substitutes variable references, mirroring ExpandVariables:
@@ -256,28 +509,37 @@ function collectLeafNodes(node, out) {
 }
 
 // Match the source locations used by the current C++ parser. Ranges list the
-// rhythm tree's leaf tokens in DFS order — tokens on the rhythm line itself,
-// or, when the rhythm references variables, the tokens inside the variable
-// definitions — so the transport step (the active leaf's source index in the
-// expanded tree) selects the exact token to flash.
+// rhythm tree's leaf tokens in DFS order per program (a --- block's plain
+// program, a part, or a sequenced part), so the transport step (the active
+// leaf's source index in that program's expanded rhythm tree) selects the
+// exact token to flash. Programs are indexed globally in the C++ order.
 export function findRhythmRanges(text) {
   const ranges = []
+  let programIndex = 0
 
   for (const block of parseBlocks(text)) {
-    let index = 0
-    for (const {key, parsed} of block.lines) {
-      if (key !== "rhythm")
-        continue
-      const expanded = expandParsed(parsed, block.vars)
-      if (!expanded)
-        continue
-      const leaves = []
-      collectLeafNodes(expanded, leaves)
-      for (const leaf of leaves) {
-        if (index >= kMaxLeaves)
-          break
-        ranges.push({from: leaf.leaf.from, to: leaf.leaf.to, block: block.blockIndex, index: index++})
+    const {programs} = resolveBlockPrograms(block)
+    for (const program of programs) {
+      let index = 0
+      let rhythmFound = false
+      for (const {key, parsed} of program.lines) {
+        if (key !== "rhythm")
+          continue
+        if (rhythmFound)
+          continue // first rhythm line wins, like the C++ conversion
+        rhythmFound = true
+        const expanded = expandParsed(parsed, program.vars)
+        if (!expanded)
+          continue
+        const leaves = []
+        collectLeafNodes(expanded, leaves)
+        for (const leaf of leaves) {
+          if (index >= kMaxLeaves)
+            break
+          ranges.push({from: leaf.leaf.from, to: leaf.leaf.to, block: programIndex, index: index++})
+        }
       }
+      programIndex++
     }
   }
 
@@ -435,7 +697,10 @@ function parseLineValue(line, offset) {
     return node
   }
 
-  const top = []
+  // Top level: whitespace separates successive slots, a comma joins items
+  // into one parallel stack (same as wrapping in brackets).
+  const slots = []
+  let pendingStack = false
   while (true) {
     skipH()
     if (i >= n || atComment())
@@ -443,10 +708,24 @@ function parseLineValue(line, offset) {
     const item = parseNode()
     if (!item)
       return null
-    top.push(item)
+    if (pendingStack && slots.length > 0)
+      slots[slots.length - 1].push(item)
+    else
+      slots.push([item])
+    pendingStack = false
+    skipH()
+    if (i < n && line[i] === ',')
+    {
+      i++
+      pendingStack = true
+    }
   }
-  if (top.length === 0)
+  if (slots.length === 0)
     return null
+
+  const top = slots.map(slot => slot.length === 1
+    ? slot[0]
+    : {children: [], parallel: slot, repeat: 1, span: 1, refs: []})
 
   let root
   if (top.length === 1) {
@@ -533,6 +812,10 @@ export function findAllActiveRanges(text, transport) {
   const ranges = []
 
   for (const block of parseBlocks(text)) {
+    const {programs, patternKeys} = resolveBlockPrograms(block)
+    if (programs.length === 0)
+      continue // the C++ parser rejects this block; nothing plays
+
     const scaleVarNames = new Set()
     for (const {key, parsed} of block.lines) {
       if (key === "scale") {
@@ -542,6 +825,8 @@ export function findAllActiveRanges(text, transport) {
       }
     }
     for (const {key, parsed} of block.lines) {
+      if (patternKeys.has(key) || key === "sequence")
+        continue
       if (!flashSystemKeys.has(key)) {
         const windows = []
         collectLeafWindows(parsed.root, 0., parsed.period, windows)
@@ -553,47 +838,107 @@ export function findAllActiveRanges(text, transport) {
       }
     }
 
-    // Expand every flashed line, collecting the names of all referenced
-    // variables; their definition lines are flashed through the referencing
-    // lines instead of on their own cycle. Scale lines keep their unexpanded
-    // trees (scales are not sequences in time).
-    const referenced = new Set()
-    const entries = []
-    for (const {key, parsed} of block.lines) {
-      if (key === "scale") {
-        entries.push({key, root: parsed.root, period: parsed.period})
-        continue
+    if (!programs[0].sequence) {
+      // Plain or parallel-parts block: every field cycles from bar 0 with its
+      // own period, so flashing stays per line as before.
+      const referenced = new Set()
+      const entries = []
+      for (const {key, parsed} of block.lines) {
+        if (key === "scale") {
+          entries.push({key, root: parsed.root, period: parsed.period})
+          continue
+        }
+        if (patternKeys.has(key) || key === "sequence")
+          continue
+        const root = expandParsed(parsed, block.vars, referenced)
+        entries.push(root ? {key, root, period: clampFactor(root.span)} : null)
       }
-      const root = expandParsed(parsed, block.vars, referenced)
-      entries.push(root ? {key, root, period: clampFactor(root.span)} : null)
-    }
 
-    for (const entry of entries) {
-      if (!entry)
-        continue
-      const {key, root, period} = entry
-      if (scaleVarNames.has(key) || referenced.has(key))
-        continue
+      for (const entry of entries) {
+        if (!entry)
+          continue
+        const {key, root, period} = entry
+        if (scaleVarNames.has(key) || referenced.has(key))
+          continue
 
-      const pos = hasAbsBar ? modPos(transport.absBar, period) : transport.barProgress * period
-      const refs = []
+        const pos = hasAbsBar ? modPos(transport.absBar, period) : transport.barProgress * period
+        const refs = []
 
-      if (key === "rhythm") {
-        // Rhythm leaves flash via the reported step (transportRanges); only
-        // the reference sites flash here, following the tempo.
-        collectLeafWindows(root, 0., period, [], refs)
-      } else {
-        const windows = []
-        collectLeafWindows(root, 0., period, windows, refs)
-        for (const window of windows) {
-          if (pos >= window.start - 1e-9 && pos < window.end - 1e-9)
-            ranges.push({from: window.from, to: window.to})
+        if (key === "rhythm") {
+          // Rhythm leaves flash via the reported step (transportRanges); only
+          // the reference sites flash here, following the tempo.
+          collectLeafWindows(root, 0., period, [], refs)
+        } else {
+          const windows = []
+          collectLeafWindows(root, 0., period, windows, refs)
+          for (const window of windows) {
+            if (pos >= window.start - 1e-9 && pos < window.end - 1e-9)
+              ranges.push({from: window.from, to: window.to})
+          }
+        }
+
+        for (const ref of refs) {
+          if (pos >= ref.start - 1e-9 && pos < ref.end - 1e-9)
+            ranges.push({from: ref.from, to: ref.to})
         }
       }
+      continue
+    }
 
-      for (const ref of refs) {
-        if (pos >= ref.start - 1e-9 && pos < ref.end - 1e-9)
-          ranges.push({from: ref.from, to: ref.to})
+    // Sequenced block: each program (part) flashes only during its
+    // occurrences; field windows restart at each occurrence and cycle with
+    // the field's own period until the window ends, mirroring TileField.
+    if (!hasAbsBar)
+      continue
+
+    for (const program of programs) {
+      const {cycle, occurrences} = program.sequence
+      const pos = modPos(transport.absBar, cycle)
+
+      const referenced = new Set()
+      const entries = []
+      for (const {key, parsed} of program.lines) {
+        if (key === "scale") {
+          entries.push({key, root: parsed.root, period: parsed.period})
+          continue
+        }
+        const root = expandParsed(parsed, program.vars, referenced)
+        entries.push(root ? {key, root, period: clampFactor(root.span)} : null)
+      }
+
+      for (const entry of entries) {
+        if (!entry)
+          continue
+        const {key, root, period} = entry
+        if (scaleVarNames.has(key) || referenced.has(key))
+          continue
+
+        const refs = []
+        let windows = null
+        if (key === "rhythm") {
+          collectLeafWindows(root, 0., period, [], refs)
+        } else {
+          windows = []
+          collectLeafWindows(root, 0., period, windows, refs)
+        }
+
+        for (const occ of occurrences) {
+          for (let off = occ.start; off < occ.start + occ.window - 1e-9; off += period) {
+            const tileEnd = Math.min(off + period, occ.start + occ.window)
+            if (pos >= tileEnd - 1e-9 || pos < off - 1e-9)
+              continue
+            if (windows) {
+              for (const window of windows) {
+                if (pos >= off + window.start - 1e-9 && pos < Math.min(off + window.end, tileEnd) - 1e-9)
+                  ranges.push({from: window.from, to: window.to})
+              }
+            }
+            for (const ref of refs) {
+              if (pos >= off + ref.start - 1e-9 && pos < Math.min(off + ref.end, tileEnd) - 1e-9)
+                ranges.push({from: ref.from, to: ref.to})
+            }
+          }
+        }
       }
     }
   }

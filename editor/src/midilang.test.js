@@ -153,7 +153,7 @@ test("findAllActiveRanges flashes the active token on every line", () => {
 })
 
 test("findAllActiveRanges handles stacks, nesting, comments, and custom variables", () => {
-  const text = "# comment\nmy_degrees [1,3,5] [2 4]\n// another comment\nvel [[10 20] 30 40] * 2\n"
+  const text = "# comment\nrhythm [x x x x]\nmy_degrees [1,3,5] [2 4]\n// another comment\nvel [[10 20] 30 40] * 2\n"
   const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
     .map(range => text.slice(range.from, range.to))
 
@@ -167,7 +167,7 @@ test("findAllActiveRanges handles stacks, nesting, comments, and custom variable
 })
 
 test("findAllActiveRanges respects multi-bar spans", () => {
-  const text = "melody [1 2] / 2\n"
+  const text = "rhythm [x o x o]\nmelody [1 2] / 2\n"
   const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
     .map(range => text.slice(range.from, range.to))
 
@@ -265,4 +265,73 @@ test("zero is invalid as a scale degree, everywhere else it stays a number", () 
   assert.deepEqual(tokenizeLine("degree_shift 0").map(t => t.type), ["propertyName", "number"])
   assert.deepEqual(tokenizeLine("velocity 0").map(t => t.type), ["propertyName", "number"])
   assert.deepEqual(tokenizeLine("rhythm 0").map(t => t.type), ["propertyName", "number"])
+})
+
+// ---------------------------------------------------------------------------
+// Parts, patterns and sequences
+// ---------------------------------------------------------------------------
+
+const partsProgram = "bd:\nrhythm [x o x o]\nnote 36\n\nsd:\nrhythm [x x o o]\nnote 38\n"
+
+test("parallel parts get one program each, in header order", () => {
+  const ranges = findRhythmRanges(partsProgram)
+  assert.deepEqual(ranges.map(range => partsProgram.slice(range.from, range.to)),
+    ["x", "o", "x", "o", "x", "x", "o", "o"])
+  assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0, 1, 1, 1, 1])
+
+  // Program 0 (bd) at step 1, program 1 (sd) at step 3.
+  const active = transportRanges(partsProgram, ranges, {playing: true, steps: [1, 3], revision: 2})
+    .map(range => partsProgram.slice(range.from, range.to))
+  assert.deepEqual(active, ["o", "o"])
+})
+
+test("sequence lines order programs by first appearance", () => {
+  const text = "bd:\nrhythm [x o]\nnote 36\n\nmel:\nrhythm [x x o o]\nnote 60\n\nsequence mel bd\n"
+  const ranges = findRhythmRanges(text)
+  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)),
+    ["x", "x", "o", "o", "x", "o"])
+  assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0, 1, 1])
+})
+
+test("patterns flatten into the sequence for flashing", () => {
+  const text = "bd:\nrhythm x\nnote 36\n\nmel:\nrhythm [x o]\nnote 60\n\npat bd,mel\n\nsequence pat*2\n"
+  const ranges = findRhythmRanges(text)
+  // pat*2 -> groups [bd,mel] twice; bd is program 0 (one leaf), mel program 1.
+  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "x", "o"])
+  assert.deepEqual(ranges.map(range => range.block), [0, 1, 1])
+})
+
+test("rejected arrangements produce no ranges", () => {
+  // Unknown sequence item.
+  assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\nsequence a,zz\n"), [])
+  // Unused part.
+  assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\nb:\nrhythm [x o]\n\nsequence a\n"), [])
+  // Pattern without a sequence line.
+  assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\npat a\n"), [])
+  // Duplicate part header.
+  assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\na:\nrhythm [x o]\n"), [])
+})
+
+test("sequenced fields restart at each occurrence", () => {
+  const text = "bd:\nrhythm [x o x o]\nnote 36\n\nmel:\nrhythm [x - - -]\nscale_degree [1 2 3 4]\n\nsequence bd,mel mel\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  // Cycle: group 1 (bd+mel, 1 bar), group 2 (mel, 1 bar). mel's 1-bar fields
+  // restart at every occurrence; bd's note line flashes only in group 1.
+  assert.deepEqual(at(0.1), ["36", "1"])
+  assert.deepEqual(at(1.1), ["1"])
+  assert.deepEqual(at(0.6), ["36", "3"])
+  assert.deepEqual(at(1.6), ["3"])
+})
+
+test("part header, sequence and pattern lines tokenize cleanly", () => {
+  const vars = new Set(["bd", "mel", "pat"])
+  assert.deepEqual(tokenizeLine("bd:").map(t => t.type), ["propertyName", "punctuation"])
+  assert.equal(scanToken("sequence", null, vars).type, "keyword")
+  assert.equal(scanToken("bd", "sequence", vars).type, "atom")
+  assert.equal(scanToken("zz", "sequence", vars).type, "invalid")
+  assert.equal(scanToken("bd", "pat", vars).type, "atom")
+  // The stream tokenizer knows part headers from previous lines.
+  assert.equal(scanToken("bd", "sequence", new Set(["bd"])).type, "atom")
 })

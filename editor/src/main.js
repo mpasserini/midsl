@@ -23,6 +23,7 @@ const transportDecorations = StateField.define({
 
 const highlight = HighlightStyle.define([
   {tag: tags.propertyName, color: "#7dcfff"},
+  {tag: tags.label, color: "#7aa2f7", fontWeight: "700"},
   {tag: tags.operator, color: "#bb9af7"},
   {tag: tags.punctuation, color: "#a9b1d6"},
   {tag: tags.number, color: "#ff9e64"},
