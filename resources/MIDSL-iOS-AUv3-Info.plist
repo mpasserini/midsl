@@ -17,11 +17,11 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>
@@ -34,7 +34,7 @@
 					<key>factoryFunction</key>
 					<string>IPlugAUViewController_vMIDSL</string>
 					<key>manufacturer</key>
-					<string>Acme</string>
+					<string>Mpas</string>
 					<key>name</key>
 					<string>mpasserini: MIDSL</string>
 					<key>sandboxSafe</key>
