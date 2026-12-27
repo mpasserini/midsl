@@ -2014,7 +2014,6 @@ inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::stri
   std::vector<SeqGroup> groups;
   groups.reserve(rawGroups.size());
   double cycleBars = 0.;
-  std::vector<bool> partUsed(partNames.size(), false);
   for (const auto& raw : rawGroups)
   {
     SeqGroup group;
@@ -2032,7 +2031,6 @@ inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::stri
         return {};
       }
       const int partIndex = it->second;
-      partUsed[static_cast<size_t>(partIndex)] = true;
       window = std::max(window, partPrograms[static_cast<size_t>(partIndex)].rhythmPeriodBars * repeat);
       group.items.push_back({partIndex, repeat, line});
     }
@@ -2045,16 +2043,6 @@ inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::stri
     }
     group.windowBars = window;
     groups.push_back(std::move(group));
-  }
-
-  for (size_t i = 0; i < partNames.size(); ++i)
-  {
-    if (!partUsed[i])
-    {
-      SetParseError(error, partRecords[i].front()->line,
-                    "Part '" + partNames[i] + "' is not used in the sequence.");
-      return {};
-    }
   }
 
   // Per-part occurrences: (start bar, window) pairs from the ordered groups.

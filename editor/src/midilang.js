@@ -425,12 +425,8 @@ function resolveBlockPrograms(block) {
     }
     cycle += window
   }
-
-  // Every part must be used, mirroring the C++ unused-part error.
-  for (const name of partNames) {
-    if (!partOccurrences.has(name))
-      return {programs: [], patternKeys: patternNames}
-  }
+  // Parts the sequence never references are allowed: they stay defined but
+  // do not play, so they produce no program and no flashing.
 
   const programs = partOrder.map(name => ({
     lines: partLines.get(name),

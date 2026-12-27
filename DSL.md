@@ -519,7 +519,7 @@ sequence pattern_a pattern_a pattern_b
 
 - `sequence` is a reserved word. It may appear at most once per program (per `---` block), anywhere in the text; parts and patterns may be defined before or after it.
 - Items separated by whitespace play one after another; items separated by commas sound at the same time. Patterns and inline groups mix freely: `sequence pattern_a bd,snare pattern_b`.
-- Every `sequence` item must name a part or pattern defined in the same program, and every defined part must be used in the sequence.
+- Every `sequence` item must name a part or pattern defined in the same program. Parts and patterns the sequence never references are allowed — they stay defined but simply do not play (and do not flash in the editor). This makes patterns usable as a palette of alternative arrangements.
 - Patterns may reference other patterns; circular references are errors. A pattern may also contain successive groups (`pattern_a bd,snare,melody1 bd,snare,melody2`), but inside a comma group only parts are allowed.
 - A group lasts as long as its longest item (a part's `rhythm` span, times any `* n`); shorter parts **loop** until the group ends. Nothing is stretched — repetition never changes the tempo. Entries always start at a bar line, and the whole sequence cycle repeats, anchored to the host timeline.
 - `* n` after an item repeats it: on a part it multiplies that item's window (`melody1*2` reserves two cycles of the group), and on a pattern it repeats the whole pattern. In a sequence context this is the same as writing the item twice.

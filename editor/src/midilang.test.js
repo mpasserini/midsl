@@ -305,12 +305,19 @@ test("patterns flatten into the sequence for flashing", () => {
 test("rejected arrangements produce no ranges", () => {
   // Unknown sequence item.
   assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\nsequence a,zz\n"), [])
-  // Unused part.
-  assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\nb:\nrhythm [x o]\n\nsequence a\n"), [])
   // Pattern without a sequence line.
   assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\npat a\n"), [])
   // Duplicate part header.
   assert.deepEqual(findRhythmRanges("a:\nrhythm [x o]\n\na:\nrhythm [x o]\n"), [])
+})
+
+test("unused parts and patterns stay defined but silent", () => {
+  // Only pc's m1 plays; bd, sd, pa and pb are a palette of alternatives.
+  const text = "m1:\nrhythm [x x o x]\n\nbd:\nrhythm [x x x x]\n\n"
+    + "pa m1,bd\npb m1\npc m1\n\nsequence pc\n"
+  const ranges = findRhythmRanges(text)
+  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "x", "o", "x"])
+  assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0])
 })
 
 test("sequenced fields restart at each occurrence", () => {
