@@ -90,7 +90,15 @@ private:
   std::atomic<int> mTransportSteps[kMaxEditorBlocks] {}; // per-block active rhythm leaf (-1 = none)
   std::atomic<double> mBarProgress {-1.};
   std::atomic<double> mAbsBar {-1.};
-  std::vector<std::vector<std::pair<int, int>>> mActiveVoices; // active stacked voices per block: (voice index, midi note)
+  // Active stacked voices per block. The channel is captured at note-on so
+  // time-varying channels still turn notes off where they started.
+  struct ActiveVoice
+  {
+    int voice;   // stacked voice index
+    int note;    // sounding MIDI note number
+    int channel; // 0-based MIDI channel of the note-on
+  };
+  std::vector<std::vector<ActiveVoice>> mActiveVoices;
   double mLastProcessedPPQ = -1.;
 #endif
 };

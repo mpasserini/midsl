@@ -560,15 +560,14 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 
   if (!transportRunning)
   {
-    // Iterate the voices vector (audio-thread owned); the channel comes from
-    // the published program snapshot when available.
+    // Iterate the voices vector (audio-thread owned); each note-off goes to
+    // the channel the note was started on.
     for (size_t b = 0; b < mActiveVoices.size(); ++b)
     {
-      const int channel = (b < activePrograms.size()) ? activePrograms[b].channel : 0;
       for (const auto& active : mActiveVoices[b])
       {
         IMidiMsg noteOff;
-        noteOff.MakeNoteOffMsg(active.second, 0, channel);
+        noteOff.MakeNoteOffMsg(active.note, 0, active.channel);
         SendMidiMsg(noteOff);
       }
     }
@@ -664,6 +663,7 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
               const auto& velocities = midilang::ValueStackAt(prog.velocitySlices, prog.velocityPeriodBars, absBar);
               const auto& degreeShifts = midilang::ValueStackAt(prog.degreeShiftSlices, prog.degreeShiftPeriodBars, absBar);
               const auto& transposes = midilang::ValueStackAt(prog.transposeSlices, prog.transposePeriodBars, absBar);
+              const auto& channels = midilang::ValueStackAt(prog.channelSlices, prog.channelPeriodBars, absBar);
 
               size_t maxVoices = slice.values.size();
               maxVoices = std::max(maxVoices, scaleDegrees.size());
@@ -673,16 +673,17 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
               maxVoices = std::max(maxVoices, velocities.size());
               maxVoices = std::max(maxVoices, degreeShifts.size());
               maxVoices = std::max(maxVoices, transposes.size());
+              maxVoices = std::max(maxVoices, channels.size());
 
               const int offset = static_cast<int>(BeatToSampleOffset(eventBeat, blockStartBeat, blockEndBeat, nFrames));
 
               // Silence vanished voices (slots whose stacks shrank).
               for (auto it = activeVoicesForProg.begin(); it != activeVoicesForProg.end();)
               {
-                if (static_cast<size_t>(it->first) >= maxVoices)
+                if (static_cast<size_t>(it->voice) >= maxVoices)
                 {
                   IMidiMsg noteOff;
-                  noteOff.MakeNoteOffMsg(it->second, offset, prog.channel);
+                  noteOff.MakeNoteOffMsg(it->note, offset, it->channel);
                   SendMidiMsg(noteOff);
                   it = activeVoicesForProg.erase(it);
                 }
@@ -706,10 +707,10 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
                 {
                   for (auto it = activeVoicesForProg.begin(); it != activeVoicesForProg.end(); ++it)
                   {
-                    if (it->first == static_cast<int>(voice))
+                    if (it->voice == static_cast<int>(voice))
                     {
                       IMidiMsg noteOff;
-                      noteOff.MakeNoteOffMsg(it->second, offset, prog.channel);
+                      noteOff.MakeNoteOffMsg(it->note, offset, it->channel);
                       SendMidiMsg(noteOff);
                       activeVoicesForProg.erase(it);
                       break;
@@ -729,14 +730,15 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
                                    degreeShifts[voice % degreeShifts.size()],
                                    transposes[voice % transposes.size()]);
                 const int velocity = std::clamp(velocities[voice % velocities.size()], 0, 127);
+                const int channel = channels[voice % channels.size()];
 
                 // Per-voice legato: replace the voice's previous note.
                 for (auto it = activeVoicesForProg.begin(); it != activeVoicesForProg.end(); ++it)
                 {
-                  if (it->first == static_cast<int>(voice))
+                  if (it->voice == static_cast<int>(voice))
                   {
                     IMidiMsg noteOff;
-                    noteOff.MakeNoteOffMsg(it->second, offset, prog.channel);
+                    noteOff.MakeNoteOffMsg(it->note, offset, it->channel);
                     SendMidiMsg(noteOff);
                     activeVoicesForProg.erase(it);
                     break;
@@ -744,10 +746,11 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
                 }
 
                 IMidiMsg noteOn;
-                noteOn.MakeNoteOnMsg(midiNote, velocity, offset, prog.channel);
+                noteOn.MakeNoteOnMsg(midiNote, velocity, offset, channel);
                 SendMidiMsg(noteOn);
 
-                activeVoicesForProg.emplace_back(static_cast<int>(voice), midiNote);
+                activeVoicesForProg.emplace_back(
+                  ActiveVoice{static_cast<int>(voice), midiNote, channel});
               }
             }
           }

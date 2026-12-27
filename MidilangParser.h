@@ -130,7 +130,9 @@ struct ProgramState
   std::vector<ValueSlice<int>> transposeSlices;
   double transposePeriodBars = 1.;
 
-  int channel = 0; // 0-based (channel 1 = 0)
+  ValueNode<int> channel;                     // 0-based (channel 1 = 0)
+  std::vector<ValueSlice<int>> channelSlices; // one full pattern cycle
+  double channelPeriodBars = 1.;
 
   bool valid = false;
 };
@@ -696,6 +698,16 @@ bool ParseIntToken(const std::string& token, int& value)
   {
     return false;
   }
+}
+
+bool ParseChannelToken(const std::string& token, int& channel)
+{
+  int value = 0;
+  if (!ParseIntToken(token, value) || value < 1 || value > 16)
+    return false;
+
+  channel = value - 1; // 0-based, like IMidiMsg channels
+  return true;
 }
 
 bool ParseScaleDegreeToken(const std::string& token, ScaleDegree& sd)
@@ -1463,24 +1475,10 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
     else if (record.key == "channel" && !channelFound)
     {
       channelFound = true;
-      if (!record.wellFormed || record.tree.root < 0)
-      {
-        SetParseError(error, record.line, "Invalid channel: expected an integer between 1 and 16.");
+      if (!resolve(record, p.channel, p.channelSlices, p.channelPeriodBars, "channel",
+                   "Invalid channel: expected an integer between 1 and 16.",
+                   ParseChannelToken, "Invalid channel token", "Expected an integer between 1 and 16.", error))
         return p;
-      }
-      const RawNode& rawRoot = record.tree.nodes[static_cast<size_t>(record.tree.root)];
-      if (!rawRoot.children.empty() || !rawRoot.parallel.empty() || rawRoot.fromBracket)
-      {
-        SetParseError(error, record.line, "Invalid channel: channel cannot be a sequence or bracketed expression.");
-        return p;
-      }
-      int chVal = 0;
-      if (!ParseIntToken(rawRoot.text, chVal) || chVal < 1 || chVal > 16)
-      {
-        SetParseError(error, record.line, "Invalid channel token '" + rawRoot.text + "'. Expected an integer between 1 and 16.");
-        return p;
-      }
-      p.channel = chVal - 1;
     }
   }
 
@@ -1545,6 +1543,14 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
     slice.lengthBar = 1.;
     slice.values = {0};
     p.transposeSlices = {slice};
+  }
+  if (!channelFound)
+  {
+    p.channel.value = 0; // channel 1, 0-based
+    ValueSlice<int> slice;
+    slice.lengthBar = 1.;
+    slice.values = {0};
+    p.channelSlices = {slice};
   }
 
   p.valid = true;

@@ -41,7 +41,7 @@ Keys are case-insensitive. Values may be scalars or square-bracket sequences, bo
 | `scale` | No | Scale name or nested sequence of scale names | `ionian` |
 | `degree_shift` | No | Integer or nested sequence of integers | `0` |
 | `transpose` | No | Integer or nested sequence of integers | `0` |
-| `channel` | No | Integer between `1` and `16` | `1` |
+| `channel` | No | Integer between `1` and `16`, or nested sequence/stack of channel numbers | `1` |
 
 A missing `rhythm`, empty brackets, or an invalid token makes the whole program invalid.
 
@@ -432,7 +432,7 @@ a four-bar phrase with four quarter-note steps per bar and the melody stretched 
 
 ### Rules
 
-- Modifiers are allowed on `rhythm`, `scale_degree`, `velocity`, `key`, `octave`, `scale`, `degree_shift`, and `transpose`, on bracket sequences and scalars (`octave 3 / 4` holds octave 3 for four bars; `[ [x x] /2 o o ]` gives the first pair two thirds of the bar).
+- Modifiers are allowed on `rhythm`, `scale_degree`, `velocity`, `key`, `octave`, `scale`, `degree_shift`, `transpose`, and `note`, on bracket sequences and scalars (`octave 3 / 4` holds octave 3 for four bars; `[ [x x] /2 o o ]` gives the first pair two thirds of the bar). The same applies to `channel` (see below).
 - `* n` repeats the node's content `n` times within its own slot; `/ n` makes the node occupy `n` of its parent's slots (top level: `n` bars).
 - The rhythm tree defines the grid: without modifiers the top level is one bar; with `/ n` the rhythm's pattern cycle covers `n` bars.
 - Every other field maps onto that grid with the proportional stretch mapping from the previous section, applied over the field's own pattern window; the window cycles with the field's own span.
@@ -454,6 +454,27 @@ channel 10
 - Supports nesting, subdivisions, multi-bar modifiers (`*` and `/`), and stacked simultaneous voices (`note [36,38 38 40 36,38]`).
 - When `note` is specified, it overrides `scale_degree`, `key`, `octave`, `scale`, `degree_shift`, and `transpose`.
 - Final note numbers are clamped to `0..127`.
+
+## `channel`
+
+`channel` sets the MIDI channel (1–16) used by the block's generated notes:
+
+```txt
+channel 1
+```
+
+Like every other field, it can vary over time. Channels are sampled at each rhythm step, so a sequence routes different hits to different channels — for example, splitting a drum pattern across channels:
+
+```txt
+rhythm [x x x x]
+note [36 42 38 42]
+channel [10 10 10 1]
+```
+
+- Accepts integers `1`..`16`, nested sequences, stacks, and the `*` / `/` modifiers: `channel 1 / 4` keeps channel 1 for four bars; `channel [1 2] * 2` alternates channels every eighth note.
+- A stack sounds the note on several channels at once (`channel [1,2]` doubles every hit on channels 1 and 2).
+- A note-off is always sent on the channel the note-on used, even when the channel changes afterwards.
+- Channel numbers outside `1`..`16` make the program invalid.
 
 ## Multi-part programs (`---`)
 
@@ -499,7 +520,7 @@ Here, beats are quarter-note beats. Every rhythm item spans an equal share of it
 - On transport stop, all active generated notes are turned off and the runtime position state resets.
 - The applied program text is stored in the plugin state: saving the project preserves it, and reloading the project (or the same track) restores the editor content, already applied. Unapplied edits are not saved.
 - Incoming note, aftertouch, control-change, program-change, and pitch-bend messages are forwarded.
-- All generated notes are sent on MIDI channel 1.
+- Generated notes use the active `channel` value at each step (default channel 1); note-offs reuse the channel of their note-on.
 
 ## Minimal program
 
