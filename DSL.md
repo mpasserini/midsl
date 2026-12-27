@@ -28,6 +28,8 @@ Write one assignment per line, in any order: the key, whitespace, then the value
 key value
 ```
 
+Lines starting with `#` or `//` are comments and are ignored; a comment may also follow a value on the same line.
+
 Keys are case-insensitive. Values may be scalars or square-bracket sequences, both nestable; sequences must not be empty.
 
 | Key | Required | Accepted form | Default when omitted |
@@ -330,8 +332,8 @@ More stack rules:
 
 - Stack items may be any value: `scale_degree [1,[2,3]]` plays degree 1 on voice 1 while voice 2 subdivides its slot into degrees 2 and 3.
 - `[1, 3, 5]` (whitespace after a comma) is the same stack; `[1 2,3]` is slot `1` followed by the stacked slot `2,3`.
+- A comma at the top level groups parallel voices exactly like brackets: `scale_degree 1,3,5` is the same as `scale_degree [1,3,5]`.
 - Modifiers and nesting compose with stacks: `scale_degree [1,3,5] * 2` plays the triad twice per bar; `scale_degree [1,3,5][2,4,6]` plays different triads in two juxtaposed bars.
-- A comma at the top level (outside brackets) is malformed.
 - At most 32 items per stack.
 
 Because stacks are polyphonic, generated output is no longer limited to one note at a time; see [Note and MIDI behavior](#note-and-midi-behavior).
@@ -476,7 +478,59 @@ channel [10 10 10 1]
 - A note-off is always sent on the channel the note-on used, even when the channel changes afterwards.
 - Channel numbers outside `1`..`16` make the program invalid.
 
-## Multi-part programs (`---`)
+## Parts (`name:`)
+
+A line containing only `name:` — a name followed by a colon — opens a **part**. Every assignment after the header belongs to that part, until the next header:
+
+```txt
+bd:
+rhythm [x o x x]
+note 36
+channel 10
+
+snare:
+rhythm [o o x o]
+note 38
+channel 10
+
+melody:
+rhythm [x x o o]
+scale_degree [1 2 3 5]
+
+sequence bd,snare,melody bd,snare
+```
+
+- A part is a complete program: it has its own `rhythm` (required), `note` or `scale_degree`, `velocity`, `channel`, and so on. Fields a part does not mention use their defaults — a part with only a `rhythm` plays C3, and `rhythm o` keeps a part silent.
+- Without a `sequence` line, all parts play in parallel (each behaves like a `---` block).
+- Variables can be defined anywhere in the program (inside or outside parts) and used in any part.
+- Part, variable, and pattern names share one namespace: a name can only be defined once.
+- An empty part (a header with no assignments), a part without `rhythm`, or a duplicate name is a parse error.
+
+## Patterns and the sequence line
+
+A definition whose value names only parts or other patterns is a **pattern** — a named group that can be arranged by the `sequence` line:
+
+```txt
+pattern_a bd,snare,melody1*2
+pattern_b bd,snare,melody2
+
+sequence pattern_a pattern_a pattern_b
+```
+
+- `sequence` is a reserved word. It may appear at most once per program (per `---` block), anywhere in the text; parts and patterns may be defined before or after it.
+- Items separated by whitespace play one after another; items separated by commas sound at the same time. Patterns and inline groups mix freely: `sequence pattern_a bd,snare pattern_b`.
+- Every `sequence` item must name a part or pattern defined in the same program, and every defined part must be used in the sequence.
+- Patterns may reference other patterns; circular references are errors. A pattern may also contain successive groups (`pattern_a bd,snare,melody1 bd,snare,melody2`), but inside a comma group only parts are allowed.
+- A group lasts as long as its longest item (a part's `rhythm` span, times any `* n`); shorter parts **loop** until the group ends. Nothing is stretched — repetition never changes the tempo. Entries always start at a bar line, and the whole sequence cycle repeats, anchored to the host timeline.
+- `* n` after an item repeats it: on a part it multiplies that item's window (`melody1*2` reserves two cycles of the group), and on a pattern it repeats the whole pattern. In a sequence context this is the same as writing the item twice.
+- `/` is not allowed in pattern or sequence lines.
+- When a `sequence` line is present, all field assignments must live inside parts; a field assignment outside any part is an error.
+- A part's fields restart at each of its entries: a melody begins its pattern again every time the sequence reaches it. A note held at the end of a part's window sustains until that part's next entry, or until transport stop.
+- Sequence cycle length is bounded (1000 bars), as is the number of events a part may expand to.
+
+## Multi-part programs (`---`) — deprecated
+
+`---` separates a program into independent parts that all play simultaneously. It is kept for compatibility with saved projects; new programs should use [parts](#parts-name) instead. The two constructs compose: each `---` block may contain its own parts, patterns, and `sequence` line.
 
 You can combine multiple independent sequences (such as a melody and various drum tracks) in the same editor by separating them with a line containing `---`:
 
@@ -496,9 +550,7 @@ channel 10
 ```
 
 - Each block between `---` separators is parsed as an independent program with its own `rhythm`, `note`/`scale_degree`, `channel`, etc.
-- All blocks are evaluated and played simultaneously in parallel on the host transport.
-
-- Playback requires a running host transport with valid position, tempo, and time-signature information.
+- All blocks are evaluated and played simultaneously in parallel on the host transport.- Playback requires a running host transport with valid position, tempo, and time-signature information.
 - Sequencing starts from the current host position; it does not wait for the next bar.
 - Scheduling runs continuously across audio blocks and uses per-block MIDI sample offsets.
 - Host PPQ positions and tempo determine the timing.

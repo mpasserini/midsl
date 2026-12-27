@@ -126,7 +126,7 @@ Typical paths are:
 After building AUv2, you can validate it with:
 
 ```bash
-auval -v aumi mqQN Acme
+auval -v aumi mqQN Mpas
 ```
 
 `mqQN` and `Mpas` are the subtype and manufacturer IDs currently defined in `config.h`. (Apple's `auval` requires at least one uppercase character in the manufacturer code.)

@@ -54,7 +54,7 @@ The initial program is active immediately. After an edit, pressing **Apply** or 
 
 ## v1.2.0 design: parts, patterns and sequences
 
-Status: designed, not implemented. `DSL.md` documents implemented behavior only and gets updated when this ships.
+Status: implemented on this branch (parser, plugin glue, editor flashing, and docs). The syntax decisions below record the design rationale; the user-facing reference lives in [DSL.md](DSL.md#parts-name) and [Patterns and the sequence line](DSL.md#patterns-and-the-sequence-line).
 
 ### Goals
 
