@@ -1344,6 +1344,11 @@ inline int RhythmSourceIndexAt(const ProgramState& p, double absBar)
                                    });
   const ValueSlice<ERhythmAction>& slice = (it == p.rhythmSlices.end()) ? p.rhythmSlices.back() : *it;
 
+  // A position in a gap between a part's occurrences (sequence layout) must
+  // not flash: the part is silent there even though a later slice exists.
+  if (pos < slice.startBar - 1e-9)
+    return -1;
+
   for (size_t v = 0; v < slice.values.size(); ++v)
     if (slice.values[v] == ERhythmAction::Hit)
       return slice.sources[v];

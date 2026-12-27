@@ -320,6 +320,46 @@ test("unused parts and patterns stay defined but silent", () => {
   assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0])
 })
 
+test("pattern line tokens flash on the pattern's own timeline", () => {
+  const text = "m1:\nrhythm [x x o x]\n\nbd:\nrhythm [x x x x]\n\nsd:\nrhythm [o x o x]\nnote 38\n\n"
+    + "pa m1,bd m1,bd,sd\nsequence pa\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+  const names = list => list.filter(t => ["m1", "bd", "sd"].includes(t))
+
+  // Group 1 (m1,bd) plays in bar 1 of the cycle, group 2 (m1,bd,sd) in bar 2.
+  assert.deepEqual(names(at(0.1)), ["m1", "bd"])
+  assert.deepEqual(names(at(1.1)), ["m1", "bd", "sd"])
+  assert.deepEqual(names(at(2.1)), ["m1", "bd"])
+  // sd's fields flash only during its occurrence (bar 2), never in the gap.
+  assert.ok(!at(0.1).includes("38"))
+  assert.ok(at(1.1).includes("38"))
+  assert.ok(!at(2.1).includes("38"))
+})
+
+test("successive pattern groups flash their tokens in turn", () => {
+  const text = "m1:\nrhythm [x o]\n\nbd:\nrhythm [x x]\n\npa m1 m1\npb bd bd\nsequence pa pb\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  // pa's m1 flashes during bars 1-2, pb's bd during bars 3-4.
+  assert.deepEqual(at(0.5), ["m1"])
+  assert.deepEqual(at(1.5), ["m1"])
+  assert.deepEqual(at(2.5), ["bd"])
+  assert.deepEqual(at(3.5), ["bd"])
+})
+
+test("pattern repetitions flash at every copy", () => {
+  const text = "a:\nrhythm [x o]\n\nb:\nrhythm [x x]\n\npa a b\n\nsequence pa*2\n"
+  const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})
+    .map(range => text.slice(range.from, range.to))
+
+  assert.deepEqual(at(0.5), ["a"])
+  assert.deepEqual(at(1.5), ["b"])
+  assert.deepEqual(at(2.5), ["a"])
+  assert.deepEqual(at(3.5), ["b"])
+})
+
 test("sequenced fields restart at each occurrence", () => {
   const text = "bd:\nrhythm [x o x o]\nnote 36\n\nmel:\nrhythm [x - - -]\nscale_degree [1 2 3 4]\n\nsequence bd,mel mel\n"
   const at = progress => findAllActiveRanges(text, {playing: true, step: -1, absBar: progress, revision: 2})

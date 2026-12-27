@@ -244,23 +244,11 @@ function parseBlocks(text) {
 function resolveBlockPrograms(block) {
   const partNames = block.parts
   if (new Set(partNames).size !== partNames.length)
-    return {programs: [], patternKeys: new Set()}
+    return {programs: [], patternKeys: new Set(), patternFlashes: new Map()}
 
-  const partLines = new Map(partNames.map(name => [name, []]))
-  const implicitLines = []
-  const sequenceEntries = []
-  for (const entry of block.lines) {
-    if (entry.key === "sequence") {
-      sequenceEntries.push(entry)
-      continue
-    }
-    if (entry.part && partLines.has(entry.part))
-      partLines.get(entry.part).push(entry)
-    else
-      implicitLines.push(entry)
-  }
+  const sequenceEntries = block.lines.filter(entry => entry.key === "sequence")
   if (sequenceEntries.length > 1)
-    return {programs: [], patternKeys: new Set()}
+    return {programs: [], patternKeys: new Set(), patternFlashes: new Map()}
 
   // Bare-form pattern classification: a non-system definition whose leaves
   // all name known parts or patterns (fixed point, order independent).
@@ -303,10 +291,23 @@ function resolveBlockPrograms(block) {
     }
   }
 
+  // Pattern lines are structure, not part fields: they never join a part's
+  // program, wherever they appear in the text.
+  const partLines = new Map(partNames.map(name => [name, []]))
+  const implicitLines = []
+  for (const entry of block.lines) {
+    if (entry.key === "sequence" || patternEntries.has(entry.key))
+      continue
+    if (entry.part && partLines.has(entry.part))
+      partLines.get(entry.part).push(entry)
+    else
+      implicitLines.push(entry)
+  }
+
   // Name conflicts and duplicate pattern definitions mirror C++ errors.
   for (const name of patternNames) {
     if (partNames.includes(name))
-      return {programs: [], patternKeys: patternNames}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
   }
   const patternKeyCounts = new Map()
   for (const entry of block.lines) {
@@ -315,7 +316,7 @@ function resolveBlockPrograms(block) {
   }
   for (const count of patternKeyCounts.values()) {
     if (count > 1)
-      return {programs: [], patternKeys: patternNames}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
   }
 
   // Variables available to this block, minus pattern definitions.
@@ -327,17 +328,17 @@ function resolveBlockPrograms(block) {
 
   if (sequenceEntries.length === 0) {
     if (patternEntries.size > 0)
-      return {programs: [], patternKeys: patternNames} // C++ requires a sequence line
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // C++ requires a sequence line
     const programs = []
     if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
       programs.push({lines: implicitLines, vars: blockVars, partName: null, sequence: null})
     for (const name of partNames) {
       const lines = partLines.get(name)
       if (lines.length === 0)
-        return {programs: [], patternKeys: patternNames} // empty part
+        return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // empty part
       programs.push({lines, vars: blockVars, partName: name, sequence: null})
     }
-    return {programs, patternKeys: patternNames}
+    return {programs, patternKeys: patternNames, patternFlashes: new Map()}
   }
 
   // Sequence path: a part's period is its (expanded) rhythm's root span.
@@ -345,17 +346,20 @@ function resolveBlockPrograms(block) {
   for (const name of partNames) {
     const rhythmEntry = partLines.get(name).find(entry => entry.key === "rhythm")
     if (!rhythmEntry)
-      return {programs: [], patternKeys: patternNames}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
     const expanded = expandParsed(rhythmEntry.parsed, blockVars)
     if (!expanded)
-      return {programs: [], patternKeys: patternNames}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
     partPeriod.set(name, clampFactor(expanded.span))
   }
   if (implicitLines.some(entry => cppSystemKeys.has(entry.key)))
-    return {programs: [], patternKeys: patternNames} // fields must live in parts
+    return {programs: [], patternKeys: patternNames, patternFlashes: new Map()} // fields must live in parts
 
-  // Flatten the sequence tree into ordered groups of part references.
+  // Flatten the sequence tree into ordered groups of part references, and
+  // record, per pattern, which group ranges each of its instances produced
+  // (for flashing the pattern line's own tokens while it plays).
   const flatGroups = []
+  const patternRefs = new Map()
   const appendNameRef = (name, repeat, visiting) => {
     if (partPeriod.has(name)) {
       flatGroups.push({items: [{name, repeat}]})
@@ -371,11 +375,21 @@ function resolveBlockPrograms(block) {
       return false
     }
     visiting.delete(name)
-    for (let r = 1; r < repeat; r++) {
-      const added = flatGroups.slice(before)
-      if (flatGroups.length + added.length > 4096)
-        return false
-      flatGroups.push(...added)
+    const added = flatGroups.slice(before)
+    if (added.length === 0)
+      return false
+    if (!patternRefs.has(name))
+      patternRefs.set(name, [])
+    for (let r = 0; r < repeat; r++) {
+      if (r > 0) {
+        if (flatGroups.length + added.length > 4096)
+          return false
+        // Clone the group shells: the start/window pass below mutates them,
+        // and shared objects would make every copy show the last copy's
+        // timeline.
+        flatGroups.push(...added.map(group => ({items: group.items, window: group.window, start: group.start})))
+      }
+      patternRefs.get(name).push({first: flatGroups.length - added.length, count: added.length})
     }
     return true
   }
@@ -404,9 +418,10 @@ function resolveBlockPrograms(block) {
 
   const seqRoot = sequenceEntries[0].parsed.root
   if (!appendGroupsFrom(seqRoot, new Set()) || flatGroups.length === 0)
-    return {programs: [], patternKeys: patternNames}
+    return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
 
-  // Group windows and per-part occurrences; cycle anchored at bar 0.
+  // Group windows, start bars, and per-part occurrences; cycle anchored at
+  // bar 0.
   let cycle = 0
   const partOccurrences = new Map()
   const partOrder = []
@@ -415,7 +430,9 @@ function resolveBlockPrograms(block) {
     for (const item of group.items)
       window = Math.max(window, partPeriod.get(item.name) * item.repeat)
     if (cycle + window > 1000)
-      return {programs: [], patternKeys: patternNames}
+      return {programs: [], patternKeys: patternNames, patternFlashes: new Map()}
+    group.window = window
+    group.start = cycle
     for (const item of group.items) {
       if (!partOccurrences.has(item.name)) {
         partOccurrences.set(item.name, [])
@@ -428,13 +445,27 @@ function resolveBlockPrograms(block) {
   // Parts the sequence never references are allowed: they stay defined but
   // do not play, so they produce no program and no flashing.
 
+  // Pattern flash windows: each instance's group k occupies the same window
+  // as flatGroups[first + k], so the pattern line's k-th group lights up
+  // exactly while that group of parts plays.
+  const patternFlashes = new Map()
+  for (const [name, refs] of patternRefs) {
+    const flashes = []
+    for (const ref of refs)
+      for (let k = 0; k < ref.count; k++) {
+        const group = flatGroups[ref.first + k]
+        flashes.push({start: group.start, window: group.window, group: k})
+      }
+    patternFlashes.set(name, flashes)
+  }
+
   const programs = partOrder.map(name => ({
     lines: partLines.get(name),
     vars: blockVars,
     partName: name,
     sequence: {cycle, occurrences: partOccurrences.get(name)}
   }))
-  return {programs, patternKeys: patternNames}
+  return {programs, patternKeys: patternNames, patternFlashes}
 }
 
 // Recursively substitutes variable references, mirroring ExpandVariables:
@@ -810,7 +841,7 @@ export function findAllActiveRanges(text, transport) {
   const ranges = []
 
   for (const block of parseBlocks(text)) {
-    const {programs, patternKeys} = resolveBlockPrograms(block)
+    const {programs, patternKeys, patternFlashes} = resolveBlockPrograms(block)
     if (programs.length === 0)
       continue // the C++ parser rejects this block; nothing plays
 
@@ -888,6 +919,43 @@ export function findAllActiveRanges(text, transport) {
     // the field's own period until the window ends, mirroring TileField.
     if (!hasAbsBar)
       continue
+
+    const cycle = programs[0].sequence.cycle
+    const pos = modPos(transport.absBar, cycle)
+
+    // Pattern lines flash their own group tokens while that group plays.
+    for (const {key, parsed} of block.lines) {
+      if (!patternKeys.has(key))
+        continue
+      const flashes = patternFlashes.get(key)
+      if (!flashes)
+        continue
+
+      const groups = []
+      const collectGroup = node => {
+        if (node.leaf) {
+          groups.push([{from: node.leaf.from, to: node.leaf.to}])
+          return
+        }
+        if (node.parallel.length > 0) {
+          const tokens = []
+          for (const item of node.parallel)
+            if (item.leaf)
+              tokens.push({from: item.leaf.from, to: item.leaf.to})
+          groups.push(tokens)
+          return
+        }
+        for (const child of node.children)
+          collectGroup(child)
+      }
+      collectGroup(parsed.root)
+
+      for (const flash of flashes) {
+        if (pos >= flash.start - 1e-9 && pos < flash.start + flash.window - 1e-9)
+          for (const token of groups[flash.group] ?? [])
+            ranges.push({from: token.from, to: token.to})
+      }
+    }
 
     for (const program of programs) {
       const {cycle, occurrences} = program.sequence

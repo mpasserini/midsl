@@ -526,6 +526,7 @@ sequence pattern_a pattern_a pattern_b
 - `/` is not allowed in pattern or sequence lines.
 - When a `sequence` line is present, all field assignments must live inside parts; a field assignment outside any part is an error.
 - A part's fields restart at each of its entries: a melody begins its pattern again every time the sequence reaches it. A note held at the end of a part's window sustains until that part's next entry, or until transport stop.
+- In the editor, a pattern line's own tokens flash while their group plays — group by group, on the pattern's own timeline — and a silent part (a gap between its entries) does not flash at all.
 - Sequence cycle length is bounded (1000 bars), as is the number of events a part may expand to.
 
 ## Multi-part programs (`---`) — deprecated
