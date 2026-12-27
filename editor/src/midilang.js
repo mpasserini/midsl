@@ -159,7 +159,9 @@ export const midilangLanguage = StreamLanguage.define({
         state.vars.add(info.key)
     }
     stream.pos += info.length
-    return state.headerKey && info.key === state.headerKey ? "label" : info.type
+    // Part headers get the heading tag (the vendored @lezer/highlight has
+    // no 'label' tag to map this token type to).
+    return state.headerKey && info.key === state.headerKey ? "heading3" : info.type
   }
 })
 

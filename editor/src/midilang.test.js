@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
 import {findRhythmRanges, findAllActiveRanges, scanToken, transportRange, transportRanges, tokenizeLine} from "./midilang.js"
 
 const program = "rhythm [x o x x]\nscale_degree [1 2 3 5]\n"
@@ -334,4 +335,25 @@ test("part header, sequence and pattern lines tokenize cleanly", () => {
   assert.equal(scanToken("bd", "pat", vars).type, "atom")
   // The stream tokenizer knows part headers from previous lines.
   assert.equal(scanToken("bd", "sequence", new Set(["bd"])).type, "atom")
+})
+
+test("every token type and style tag exists in the vendored @lezer/highlight", async () => {
+  // A missing tag makes HighlightStyle.define (or the token type lookup)
+  // throw at bundle load, leaving the editor completely dead.
+  const {tags} = await import("@lezer/highlight")
+  const read = name => readFileSync(new URL(`./${name}`, import.meta.url), "utf8")
+
+  const source = read("midilang.js")
+  const types = new Set()
+  for (const match of source.matchAll(/type: "([a-z0-9]+)"/g))
+    types.add(match[1])
+  for (const match of source.matchAll(/\? "([a-z0-9]+)" : info\.type/g))
+    types.add(match[1])
+  assert.ok(types.size > 5, "token type scan found the expected types")
+  for (const type of types)
+    assert.ok(tags[type], `token type '${type}' has no @lezer/highlight tag`)
+
+  const main = read("main.js")
+  for (const match of main.matchAll(/tags\.([A-Za-z0-9_]+)/g))
+    assert.ok(tags[match[1]], `tags.${match[1]} does not exist in @lezer/highlight`)
 })
