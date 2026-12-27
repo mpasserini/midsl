@@ -246,15 +246,15 @@ void MIDSL::ApplyProgram(const std::string& text)
   for (size_t i = 0; i < blocks.size(); ++i)
   {
     std::string err;
-    ProgramState prog = midilang::ParseProgram(blocks[i].c_str(), &err);
-    if (!prog.valid)
+    std::vector<ProgramState> blockPrograms = midilang::ParseProgramSet(blocks[i].c_str(), &err);
+    if (blockPrograms.empty())
     {
       if (combinedError.empty())
       {
         combinedError = "Block " + std::to_string(i + 1) + ": " + err;
       }
     }
-    programs.push_back(prog);
+    programs.insert(programs.end(), blockPrograms.begin(), blockPrograms.end());
   }
 
   std::string parseError = combinedError;

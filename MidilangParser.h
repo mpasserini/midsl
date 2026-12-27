@@ -43,6 +43,11 @@ constexpr int kMaxNodesPerLine = 65536;
 // Bounds total program text (256 KB), covering project-file restore and
 // editor Apply messages.
 constexpr size_t kMaxProgramLength = 262144;
+// Bounds a sequence arrangement: the total cycle (sum of group windows) and
+// the expanded slice count per part, so a long sequence with heavily nested
+// parts cannot exhaust memory.
+constexpr int kMaxSequenceBars = 1000;
+constexpr int kMaxSequenceSlices = 16384;
 
 // A field value node. Three kinds:
 //  - leaf:            no children, no parallel items; `value` is the payload
@@ -170,6 +175,11 @@ struct SpanOp : one<'/'> {};
 struct Modifier : seq<sor<RepeatOp, SpanOp>, HS, IntLit> {};
 struct Modifiers : list<Modifier, HS> {};
 
+// A part header is a bare `name:` line; the assignments that follow (until
+// the next header) belong to that part. KeyIdent is defined below.
+struct KeyIdent;
+struct PartHeader : seq<HS, KeyIdent, HS, one<':'>, HS, LineEnd> {};
+
 // Recursive value tree: a node is a leaf or a bracketed list of nodes.
 // Forward declaration enables recursion.
 struct Node;
@@ -184,12 +194,15 @@ struct Bracket : seq<one<'['>, HS, opt<ModNode>, star<seq<ItemSep, ModNode>>, HS
 // A value node is a bracketed list or a leaf token. Leaf tokens are matched
 // generically here; during variable resolution a token that names a defined
 // variable is expanded, and every other token is parsed by the field parser.
-struct Node : sor<Bracket, LeafToken> {};
+// The not_at guard keeps comment starts ('#', '//') out of leaf tokens so a
+// trailing comment is never mistaken for the start of another value token.
+struct Node : sor<Bracket, seq<not_at<CommentStart>, LeafToken>> {};
 
 // A well-formed value: one or more juxtaposed root nodes (each occupying its
 // own span of bars — two groups side by side define a two-bar pattern),
-// optionally followed by a comment, and then the end of the line.
-struct WellFormedValue : seq<ModNode, star<ModNode>, opt<Comment>> {};
+// optionally followed by a comment, and then the end of the line. A comma at
+// the top level groups parallel voices, exactly like wrapping in brackets.
+struct WellFormedValue : seq<ModNode, star<seq<sor<StackSep, opt<HP>>, ModNode>>, opt<Comment>> {};
 // Anything else up to the end of the line (malformed values, unknown keys).
 // Must consume at least one character so that a key with no value stays a
 // silently ignored key-only line instead of matching as an empty junk value.
@@ -216,7 +229,10 @@ struct CommentLine : seq<not_at<eof>, HS, opt<Comment>, LineDone> {};
 // failed Line attempt; the JunkLine action then resets the parse state.
 struct JunkLine : seq<not_at<eof>, star<seq<not_at<LineEnd>, any>>, LineEnd> {};
 
-struct Program : seq<star<sor<CommentLine, Line, JunkLine>>, eof> {};
+// Part headers are tried before assignments: `bd:` would otherwise parse as
+// a key-only line. A header followed by a value (`bd: [x o]`) fails
+// PartHeader and is parsed (or rejected) as a normal assignment line.
+struct Program : seq<star<sor<PartHeader, CommentLine, Line, JunkLine>>, eof> {};
 
 } // namespace grammar
 
@@ -251,6 +267,8 @@ struct RawTree
   std::vector<int> openBranches;
   std::vector<SlotList> openSlots;         // per open bracket: slots of item indices
   std::vector<bool> openPendingStack;      // per open bracket: last separator was a comma
+  SlotList topSlots;                       // top-level slots of item indices
+  bool pendingTopStack = false;            // top level: last separator was a comma
   std::vector<int> topNodes;               // juxtaposed top-level items, in order
   bool pendingRepeat = false;              // next IntLit belongs to '*' rather than '/'
   std::string variableRef;                 // if set, this tree represents a reference to a variable
@@ -264,12 +282,17 @@ struct LineRecord
   bool hasValue = false;
   bool wellFormed = true;
   RawTree tree;
+  std::string part;          // owning part name ("" = program level), lowercased
+  bool sequenceDirective = false; // key is the reserved 'sequence' word
+  bool patternDef = false;        // classifies as a named pattern definition
 };
 
 struct ParseState
 {
   LineRecord current;
   std::vector<LineRecord> records;
+  std::string currentPart;       // part opened by the last `name:` header ("" = none)
+  std::vector<std::string> partNames; // part header names, in document order
 };
 
 // Recursively substitutes variable references in a raw tree. Nodes are
@@ -354,7 +377,7 @@ void ExpandVariables(RawTree& tree, int nodeIndex,
   visiting.erase(varName);
 }
 
-void ResolveVariables(ParseState& state, std::string* error)
+void ResolveVariables(ParseState& state, const std::set<std::string>& reservedNames, std::string* error)
 {
   // Collect variable definitions: any non-system key with a well-formed value.
   static const std::set<std::string> systemKeys = {
@@ -364,8 +387,19 @@ void ResolveVariables(ParseState& state, std::string* error)
   std::unordered_map<std::string, RawTree> vars;
   for (const auto& record : state.records)
   {
+    if (record.sequenceDirective || record.patternDef)
+      continue; // sequence items and pattern references are not variables
     if (systemKeys.count(record.key) == 0 && record.wellFormed && record.tree.root >= 0)
+    {
+      if (reservedNames.count(record.key) != 0)
+      {
+        if (error && error->empty())
+          *error = "Name '" + record.key + "' is already used as a part or pattern (line "
+            + std::to_string(record.line) + ").";
+        return;
+      }
       vars[record.key] = record.tree;
+    }
   }
 
   if (vars.empty())
@@ -376,7 +410,7 @@ void ResolveVariables(ParseState& state, std::string* error)
   // recursing from the root therefore covers the whole tree.
   for (auto& record : state.records)
   {
-    if (!record.wellFormed || record.tree.root < 0)
+    if (!record.wellFormed || record.tree.root < 0 || record.sequenceDirective || record.patternDef)
       continue;
 
     std::set<std::string> visiting;
@@ -389,6 +423,26 @@ void ResolveVariables(ParseState& state, std::string* error)
 void FinalizeTree(LineRecord& record)
 {
   RawTree& tree = record.tree;
+
+  // Multi-item top-level slots become stacked nodes (parallel voices),
+  // mirroring how CloseBracket handles slots inside brackets.
+  for (const auto& slot : tree.topSlots)
+  {
+    if (slot.size() == 1)
+    {
+      tree.topNodes.push_back(slot.front());
+      continue;
+    }
+
+    RawNode stackNode;
+    stackNode.line = record.line;
+    stackNode.parallel = slot;
+    tree.nodes.push_back(std::move(stackNode));
+    tree.topNodes.push_back(static_cast<int>(tree.nodes.size()) - 1);
+  }
+  tree.topSlots.clear();
+  tree.pendingTopStack = false;
+
   if (tree.topNodes.empty())
     return;
 
@@ -416,7 +470,7 @@ void CommitLine(ParseState& state)
   if (!state.current.key.empty() && state.current.hasValue)
   {
     // Unclosed brackets or over-complex trees make the value malformed.
-    if (state.current.tree.topNodes.empty() || state.current.tree.tooComplex ||
+    if (state.current.tree.topSlots.empty() || state.current.tree.tooComplex ||
         !state.current.tree.openBranches.empty())
       state.current.wellFormed = false;
 
@@ -459,6 +513,21 @@ struct Action<grammar::KeyIdent>
     std::transform(state.current.key.begin(), state.current.key.end(), state.current.key.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     state.current.line = static_cast<int>(in.position().line);
+    state.current.part = state.currentPart;
+  }
+};
+
+// A part header names everything up to the next header. The KeyIdent action
+// has already stored the (lowercased) name in current.key; move it.
+template <>
+struct Action<grammar::PartHeader>
+{
+  template <typename ActionInput>
+  static void apply(const ActionInput&, ParseState& state)
+  {
+    state.currentPart = std::move(state.current.key);
+    state.current = LineRecord{};
+    state.partNames.push_back(state.currentPart);
   }
 };
 
@@ -473,7 +542,14 @@ void AttachItem(RawTree& tree, int itemIndex)
 {
   if (tree.openBranches.empty())
   {
-    tree.topNodes.push_back(itemIndex);
+    // Top level: a pending comma joins the item to the previous top-level
+    // slot (parallel voices), otherwise a new slot starts.
+    if (tree.pendingTopStack && !tree.topSlots.empty())
+      tree.topSlots.back().push_back(itemIndex);
+    else
+      tree.topSlots.push_back(std::vector<int>{itemIndex});
+
+    tree.pendingTopStack = false;
     tree.lastCompleted = itemIndex;
     return;
   }
@@ -586,7 +662,9 @@ struct Action<grammar::StackSep>
   static void apply(const ActionInput&, ParseState& state)
   {
     RawTree& tree = state.current.tree;
-    if (!tree.openPendingStack.empty())
+    if (tree.openBranches.empty())
+      tree.pendingTopStack = true;
+    else if (!tree.openPendingStack.empty())
       tree.openPendingStack.back() = true;
   }
 };
@@ -1279,75 +1357,27 @@ inline int RhythmSourceIndexAt(const ProgramState& p, double absBar)
 // Program parsing
 // ---------------------------------------------------------------------------
 
-// Parses `text` into a ProgramState. On failure the returned state has
-// valid == false and (if `error` is provided) contains a message. Every
-// field tree is expanded into its slice list for the audio thread.
-inline ProgramState ParseProgramImpl(const char* text, std::string* error)
+inline bool IsSystemKey(const std::string& key)
 {
-  ProgramState p;
-  if (error)
-    error->clear();
+  static const std::set<std::string> systemKeys = {
+    "rhythm", "scale_degree", "velocity", "key", "octave", "scale", "degree_shift", "transpose", "channel"
+  };
+  return systemKeys.count(key) != 0;
+}
 
-  if (!text)
-  {
-    SetParseError(error, 0, "No program text was provided.");
-    return p;
-  }
+// Converts a set of already-variable-resolved records into one ProgramState:
+// first assignment of each field key wins, missing fields take their
+// defaults, and every field tree is expanded into its slice list. This is a
+// complete mini-program; a part is converted with this function too.
+bool ConvertRecordsToProgram(const std::vector<const LineRecord*>& records,
+                             const std::string& contextPrefix,
+                             ProgramState& p, std::string* error)
+{
+  auto fail = [&](int line, const std::string& message) {
+    SetParseError(error, line, contextPrefix + message);
+    return false;
+  };
 
-  const std::string source(text);
-  const auto isSpace = [](unsigned char ch) { return std::isspace(ch) != 0; };
-  if (std::all_of(source.begin(), source.end(), isSpace))
-  {
-    SetParseError(error, 0, "Program is empty. Add a rhythm assignment to generate notes.");
-    return p;
-  }
-
-  if (source.size() > kMaxProgramLength)
-  {
-    SetParseError(error, 0, "The program is too long (maximum 262144 characters).");
-    return p;
-  }
-
-  // Bound the recursive-descent parse itself: reject bracket nesting deeper
-  // than the expansion limit before any recursion happens. The parse actions
-  // enforce the same limit per line, but PEGTL still recurses structurally on
-  // the input, so the depth must be capped before parsing.
-  {
-    int depth = 0;
-    for (const char ch : source)
-    {
-      if (ch == '[')
-      {
-        if (++depth > kMaxNestingDepth)
-        {
-          SetParseError(error, 0, "A value nests more than 32 levels deep.");
-          return p;
-        }
-      }
-      else if (ch == ']' && depth > 0)
-      {
-        --depth;
-      }
-    }
-  }
-
-  ParseState state;
-  tao::pegtl::string_input in(source, "midilang");
-  if (!tao::pegtl::parse<grammar::Program, Action>(in, state))
-  {
-    SetParseError(error, 0, "The program could not be parsed.");
-    return p;
-  }
-
-  std::string varError;
-  ResolveVariables(state, &varError);
-  if (!varError.empty())
-  {
-    SetParseError(error, 0, varError);
-    return p;
-  }
-
-  // First assignment of each key wins.
   bool rhythmFound = false, scaleDegreeFound = false, velocityFound = false;
   bool keyFound = false, octaveFound = false, scaleFound = false;
   bool degreeShiftFound = false, transposeFound = false, channelFound = false;
@@ -1356,12 +1386,9 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
   auto resolve = [&](const LineRecord& record, auto& field, auto& slices, double& periodBars,
                      const char* name, const std::string& malformedMessage,
                      auto parseToken, const std::string& tokenPrefix,
-                     const std::string& tokenSuffix, std::string* error) -> bool {
+                     const std::string& tokenSuffix) -> bool {
     if (!record.wellFormed || record.tree.root < 0)
-    {
-      SetParseError(error, record.line, malformedMessage);
-      return false;
-    }
+      return fail(record.line, malformedMessage);
 
     using FieldT = typename std::decay_t<decltype(field)>::value_type;
     int sourceIndex = 0;
@@ -1370,123 +1397,112 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
       return false;
 
     if (!ExpandField(field, slices, periodBars))
-    {
-      SetParseError(error, record.line, std::string("The '") + name
+      return fail(record.line, std::string("The '") + name
         + "' value produces more than " + std::to_string(kMaxLeavesPerField) + " events.");
-      return false;
-    }
 
     return true;
   };
 
-  for (const auto& record : state.records)
+  for (const auto& record : records)
   {
-    if (record.key == "rhythm" && !rhythmFound)
+    if (record->key == "rhythm" && !rhythmFound)
     {
       rhythmFound = true;
-      if (!resolve(record, p.rhythm, p.rhythmSlices, p.rhythmPeriodBars, "rhythm",
+      if (!resolve(*record, p.rhythm, p.rhythmSlices, p.rhythmPeriodBars, "rhythm",
                    "Invalid rhythm: expected a value such as [x o x x] or [ [x x] x o ].",
-                   ParseRhythmToken, "Invalid rhythm token", "Expected 'x' or 'o'.", error))
-        return p;
+                   ParseRhythmToken, "Invalid rhythm token", "Expected 'x' or 'o'."))
+        return false;
     }
-    else if (record.key == "scale_degree" && !scaleDegreeFound)
+    else if (record->key == "scale_degree" && !scaleDegreeFound)
     {
       scaleDegreeFound = true;
-      if (!resolve(record, p.scaleDegree, p.scaleDegreeSlices, p.scaleDegreePeriodBars, "scale_degree",
+      if (!resolve(*record, p.scaleDegree, p.scaleDegreeSlices, p.scaleDegreePeriodBars, "scale_degree",
                    "Invalid scale_degree: expected a value such as [1 2 3 5] or 4#.",
-                   ParseScaleDegreeToken, "Invalid scale_degree token", "Expected a nonzero scale degree such as 1, 4#, or 7b; the degree below 1 is -1.", error))
-        return p;
+                   ParseScaleDegreeToken, "Invalid scale_degree token", "Expected a nonzero scale degree such as 1, 4#, or 7b; the degree below 1 is -1."))
+        return false;
     }
-    else if (record.key == "velocity" && !velocityFound)
+    else if (record->key == "velocity" && !velocityFound)
     {
       velocityFound = true;
-      if (!resolve(record, p.velocity, p.velocitySlices, p.velocityPeriodBars, "velocity",
+      if (!resolve(*record, p.velocity, p.velocitySlices, p.velocityPeriodBars, "velocity",
                    "Invalid velocity: expected an integer or a sequence such as [60 127 80 100].",
-                   ParseIntToken, "Invalid velocity token", "Expected an integer.", error))
-        return p;
+                   ParseIntToken, "Invalid velocity token", "Expected an integer."))
+        return false;
 
       for (auto& slice : p.velocitySlices)
         for (auto& value : slice.values)
           value = std::clamp(value, 0, 127);
     }
-    else if (record.key == "key" && !keyFound)
+    else if (record->key == "key" && !keyFound)
     {
       keyFound = true;
-      if (!resolve(record, p.key, p.keySlices, p.keyPeriodBars, "key",
+      if (!resolve(*record, p.key, p.keySlices, p.keyPeriodBars, "key",
                    "Invalid key: expected a note name or a sequence such as [c d eb f#].",
-                   ParseBaseNoteToken, "Invalid key token", "Expected a note such as c, c#, or eb.", error))
-        return p;
+                   ParseBaseNoteToken, "Invalid key token", "Expected a note such as c, c#, or eb."))
+        return false;
     }
-    else if (record.key == "octave" && !octaveFound)
+    else if (record->key == "octave" && !octaveFound)
     {
       octaveFound = true;
-      if (!resolve(record, p.octave, p.octaveSlices, p.octavePeriodBars, "octave",
+      if (!resolve(*record, p.octave, p.octaveSlices, p.octavePeriodBars, "octave",
                    "Invalid octave: expected an integer or a sequence such as [3 3 4 2].",
-                   ParseIntToken, "Invalid octave token", "Expected an integer.", error))
-        return p;
+                   ParseIntToken, "Invalid octave token", "Expected an integer."))
+        return false;
     }
-    else if (record.key == "scale" && !scaleFound)
+    else if (record->key == "scale" && !scaleFound)
     {
       scaleFound = true;
-      if (!record.wellFormed || record.tree.root < 0)
-      {
-        SetParseError(error, record.line, "Invalid scale: expected a scale name or a sequence such as [ionian lydian] or [0 2 4 5 7 9 11].");
-        return p;
-      }
+      if (!record->wellFormed || record->tree.root < 0)
+        return fail(record->line, "Invalid scale: expected a scale name or a sequence such as [ionian lydian] or [0 2 4 5 7 9 11].");
+
       int sourceIndex = 0;
-      if (!ConvertScaleNode(record.tree, record.tree.root, 0, sourceIndex, p.scale, error))
-        return p;
+      if (!ConvertScaleNode(record->tree, record->tree.root, 0, sourceIndex, p.scale, error))
+        return false;
 
       if (!ExpandField(p.scale, p.scaleSlices, p.scalePeriodBars))
-      {
-        SetParseError(error, record.line, "The 'scale' value produces more than 4096 events.");
-        return p;
-      }
+        return fail(record->line, "The 'scale' value produces more than 4096 events.");
     }
-    else if (record.key == "degree_shift" && !degreeShiftFound)
+    else if (record->key == "degree_shift" && !degreeShiftFound)
     {
       degreeShiftFound = true;
-      if (!resolve(record, p.degreeShift, p.degreeShiftSlices, p.degreeShiftPeriodBars, "degree_shift",
+      if (!resolve(*record, p.degreeShift, p.degreeShiftSlices, p.degreeShiftPeriodBars, "degree_shift",
                    "Invalid degree_shift: expected an integer or a sequence such as [1 2].",
-                   ParseIntToken, "Invalid degree_shift token", "Expected an integer.", error))
-        return p;
+                   ParseIntToken, "Invalid degree_shift token", "Expected an integer."))
+        return false;
     }
-    else if (record.key == "note" && !noteFound)
+    else if (record->key == "note" && !noteFound)
     {
       noteFound = true;
       p.hasNote = true;
-      if (!resolve(record, p.note, p.noteSlices, p.notePeriodBars, "note",
+      if (!resolve(*record, p.note, p.noteSlices, p.notePeriodBars, "note",
                    "Invalid note: expected a MIDI note number or note name such as 36 or c4.",
-                   ParseNoteOrBaseToken, "Invalid note token", "Expected a MIDI note number or note name such as 36 or c4.", error))
-        return p;
+                   ParseNoteOrBaseToken, "Invalid note token", "Expected a MIDI note number or note name such as 36 or c4."))
+        return false;
 
       for (auto& slice : p.noteSlices)
         for (auto& value : slice.values)
           value = std::clamp(value, 0, 127);
     }
-    else if (record.key == "transpose" && !transposeFound)
+    else if (record->key == "transpose" && !transposeFound)
     {
       transposeFound = true;
-      if (!resolve(record, p.transpose, p.transposeSlices, p.transposePeriodBars, "transpose",
+      if (!resolve(*record, p.transpose, p.transposeSlices, p.transposePeriodBars, "transpose",
                    "Invalid transpose: expected an integer or a sequence such as [1 2].",
-                   ParseIntToken, "Invalid transpose token", "Expected an integer.", error))
-        return p;
+                   ParseIntToken, "Invalid transpose token", "Expected an integer."))
+        return false;
     }
-    else if (record.key == "channel" && !channelFound)
+    else if (record->key == "channel" && !channelFound)
     {
       channelFound = true;
-      if (!resolve(record, p.channel, p.channelSlices, p.channelPeriodBars, "channel",
+      if (!resolve(*record, p.channel, p.channelSlices, p.channelPeriodBars, "channel",
                    "Invalid channel: expected an integer between 1 and 16.",
-                   ParseChannelToken, "Invalid channel token", "Expected an integer between 1 and 16.", error))
-        return p;
+                   ParseChannelToken, "Invalid channel token", "Expected an integer between 1 and 16."))
+        return false;
     }
   }
 
   if (!rhythmFound)
-  {
-    SetParseError(error, 0, "Missing required 'rhythm' assignment.");
-    return p;
-  }
+    return fail(0, "Missing required 'rhythm' assignment.");
 
   if (!scaleDegreeFound)
   {
@@ -1554,12 +1570,589 @@ inline ProgramState ParseProgramImpl(const char* text, std::string* error)
   }
 
   p.valid = true;
-  return p;
+  return true;
 }
 
-// Exception-safe entry point. The parser allocates throughout (nodes, bounds,
-// slices), and a hostile program must never escape as an uncaught exception
-// (std::bad_alloc / std::length_error would terminate the host process).
+// ---------------------------------------------------------------------------
+// Sequence resolution
+// ---------------------------------------------------------------------------
+
+// One item of a sequence group after name resolution.
+struct SeqItem
+{
+  int partIndex = -1;
+  int repeat = 1; // '* n' on the item: window contribution is period * repeat
+  int line = 0;
+};
+
+// One group: parallel items sounding at the same time, for windowBars.
+struct SeqGroup
+{
+  std::vector<SeqItem> items;
+  int line = 0;
+  double windowBars = 1.;
+};
+
+// One group as parsed: items are (name, repeat) pairs, not yet resolved.
+struct SeqRawGroup
+{
+  std::vector<std::tuple<std::string, int, int>> items; // (name, repeat, line)
+  int line = 0;
+};
+
+// Extracts the successive groups of a sequence/pattern tree. The root is a
+// FinalizeTree container over juxtaposed top nodes (or a single node); each
+// group node is a bare leaf (one item) or a stacked node (parallel items).
+bool CollectTreeGroups(const RawTree& tree, int nodeIndex, std::vector<SeqRawGroup>& out,
+                       std::string* error)
+{
+  const RawNode& node = tree.nodes[static_cast<size_t>(nodeIndex)];
+
+  if (node.fromBracket)
+    return SetParseError(error, node.line, "Brackets are not allowed in a sequence or pattern line."), false;
+
+  if (!node.parallel.empty())
+  {
+    // A comma group: one slot of parallel name leaves.
+    out.emplace_back();
+    out.back().line = node.line;
+    for (const int itemIndex : node.parallel)
+    {
+      const RawNode& item = tree.nodes[static_cast<size_t>(itemIndex)];
+      if (item.fromBracket || !item.children.empty() || !item.parallel.empty())
+        return SetParseError(error, item.line, "Only part or pattern names are allowed in a sequence group."), false;
+      if (item.span > 1)
+        return SetParseError(error, item.line, "'/' is not allowed in a sequence or pattern line."), false;
+      out.back().items.emplace_back(item.text, item.repeat, item.line);
+    }
+    return true;
+  }
+
+  if (!node.children.empty())
+  {
+    // Juxtaposed top-level nodes: each child is one successive group.
+    for (const int childIndex : node.children)
+      if (!CollectTreeGroups(tree, childIndex, out, error))
+        return false;
+    return true;
+  }
+
+  // A bare leaf: one group with a single item.
+  if (node.span > 1)
+    return SetParseError(error, node.line, "'/' is not allowed in a sequence or pattern line."), false;
+  out.emplace_back();
+  out.back().line = node.line;
+  out.back().items.emplace_back(node.text, node.repeat, node.line);
+  return true;
+}
+
+// Resolves a sequence/pattern name to part indices, flattening pattern
+// references (with cycle detection) into an ordered group list. Multi-item
+// groups may only contain parts; patterns appear as whole successive slots.
+bool FlattenSeqGroups(const RawTree& tree, int rootIndex,
+                      const std::unordered_map<std::string, int>& partIndexByName,
+                      const std::unordered_map<std::string, const LineRecord*>& patternsByName,
+                      std::set<std::string>& visiting,
+                      std::vector<SeqRawGroup>& out, std::string* error)
+{
+  std::vector<SeqRawGroup> top;
+  if (!CollectTreeGroups(tree, rootIndex, top, error))
+    return false;
+
+  for (const auto& group : top)
+  {
+    if (group.items.size() == 1)
+    {
+      // A single name: a part (one item) or a pattern (flattened, repeated).
+      const auto& [name, repeat, line] = group.items.front();
+      const auto partIt = partIndexByName.find(name);
+      if (partIt != partIndexByName.end())
+      {
+        out.emplace_back();
+        out.back().line = line;
+        out.back().items.emplace_back(name, repeat, line);
+        continue;
+      }
+
+      const auto patternIt = patternsByName.find(name);
+      if (patternIt == patternsByName.end())
+        return SetParseError(error, line, "Unknown part or pattern '" + name + "'."), false;
+      if (visiting.count(name) != 0)
+        return SetParseError(error, line, "Circular pattern reference detected for '" + name + "'."), false;
+
+      visiting.insert(name);
+      const int before = static_cast<int>(out.size());
+      if (!FlattenSeqGroups(patternIt->second->tree, patternIt->second->tree.root,
+                            partIndexByName, patternsByName, visiting, out, error))
+        return false;
+      visiting.erase(name);
+
+      // '* n' on a pattern reference repeats all of its groups.
+      for (int r = 1; r < repeat; ++r)
+      {
+        if (out.size() > static_cast<size_t>(kMaxSequenceSlices) / 4)
+          return SetParseError(error, line, "The sequence expands to too many groups."), false;
+        out.insert(out.end(), out.begin() + before, out.end());
+      }
+      continue;
+    }
+
+    // A parallel group: items must be parts (patterns nest as whole slots).
+    out.push_back(group);
+  }
+
+  return true;
+}
+
+// Lays one field's pattern-cycle slices out over a part's sequence
+// occurrences: the field restarts at each occurrence start and cycles with
+// its own period until the occurrence's window ends (loop to fill, clipped).
+template <typename T>
+bool TileField(const std::vector<ValueSlice<T>>& cycleSlicesIn, double fieldPeriodBars,
+               const std::vector<std::pair<double, double>>& occurrences, // (start, window)
+               std::vector<ValueSlice<T>>& out, std::string* error)
+{
+  // Work on a copy: `out` may alias `cycleSlicesIn` (in-place tiling).
+  const std::vector<ValueSlice<T>> cycleSlices = cycleSlicesIn;
+  out.clear();
+
+  for (const auto& [start, window] : occurrences)
+  {
+    for (double off = start; off < start + window - 1e-9; off += fieldPeriodBars)
+    {
+      const double tileEnd = std::min(off + fieldPeriodBars, start + window);
+      for (const auto& slice : cycleSlices)
+      {
+        const double cs = std::max(off + slice.startBar, start);
+        const double ce = std::min(off + slice.startBar + slice.lengthBar, tileEnd);
+        if (ce - cs < 1e-9)
+          continue;
+
+        ValueSlice<T> tiled;
+        tiled.startBar = cs;
+        tiled.lengthBar = ce - cs;
+        tiled.values = slice.values;
+        tiled.sources = slice.sources;
+        out.push_back(std::move(tiled));
+
+        if (out.size() > static_cast<size_t>(kMaxSequenceSlices))
+          return SetParseError(error, 0, "The sequence expands to more than "
+            + std::to_string(kMaxSequenceSlices) + " events per part."), false;
+      }
+    }
+  }
+  return true;
+}
+
+// Parses one `---` block into the ProgramStates that play. Plain programs
+// yield a single state; parts play in parallel (one state each); a `sequence`
+// line arranges parts and patterns into one timeline per referenced part.
+inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::string* error)
+{
+  if (!text)
+  {
+    SetParseError(error, 0, "No program text was provided.");
+    return {};
+  }
+
+  const std::string source(text);
+  const auto isSpace = [](unsigned char ch) { return std::isspace(ch) != 0; };
+  if (std::all_of(source.begin(), source.end(), isSpace))
+  {
+    SetParseError(error, 0, "Program is empty. Add a rhythm assignment to generate notes.");
+    return {};
+  }
+
+  if (source.size() > kMaxProgramLength)
+  {
+    SetParseError(error, 0, "The program is too long (maximum 262144 characters).");
+    return {};
+  }
+
+  // Bound the recursive-descent parse itself: reject bracket nesting deeper
+  // than the expansion limit before any recursion happens. The parse actions
+  // enforce the same limit per line, but PEGTL still recurses structurally on
+  // the input, so the depth must be capped before parsing.
+  {
+    int depth = 0;
+    for (const char ch : source)
+    {
+      if (ch == '[')
+      {
+        if (++depth > kMaxNestingDepth)
+        {
+          SetParseError(error, 0, "A value nests more than 32 levels deep.");
+          return {};
+        }
+      }
+      else if (ch == ']' && depth > 0)
+      {
+        --depth;
+      }
+    }
+  }
+
+  ParseState state;
+  tao::pegtl::string_input in(source, "midilang");
+  if (!tao::pegtl::parse<grammar::Program, Action>(in, state))
+  {
+    SetParseError(error, 0, "The program could not be parsed.");
+    return {};
+  }
+
+  // Part headers: duplicate names are errors; a header with no assignments
+  // is an empty part.
+  std::vector<std::string> partNames;
+  {
+    std::set<std::string> seenParts;
+    for (const std::string& name : state.partNames)
+    {
+      if (!seenParts.insert(name).second)
+      {
+        SetParseError(error, 0, "Part '" + name + "' is defined more than once.");
+        return {};
+      }
+      partNames.push_back(name);
+    }
+  }
+  std::unordered_map<std::string, int> partIndexByName;
+  std::vector<std::vector<const LineRecord*>> partRecords(partNames.size());
+  for (size_t i = 0; i < partNames.size(); ++i)
+    partIndexByName.emplace(partNames[i], static_cast<int>(i));
+  for (const auto& record : state.records)
+  {
+    if (record.part.empty())
+      continue;
+    const auto it = partIndexByName.find(record.part);
+    if (it != partIndexByName.end())
+      partRecords[static_cast<size_t>(it->second)].push_back(&record);
+  }
+  for (size_t i = 0; i < partNames.size(); ++i)
+  {
+    if (partRecords[i].empty())
+    {
+      SetParseError(error, 0, "Part '" + partNames[i] + "' is empty. Add assignments such as rhythm below its header.");
+      return {};
+    }
+  }
+
+  // Mark sequence directives. `sequence` is a reserved word: a line with
+  // that key is the program's arrangement line.
+  int sequenceCount = 0;
+  const LineRecord* sequenceRecord = nullptr;
+  for (auto& record : state.records)
+  {
+    if (record.key != "sequence")
+      continue;
+    record.sequenceDirective = true;
+    ++sequenceCount;
+    sequenceRecord = &record;
+  }
+  if (sequenceCount > 1)
+  {
+    SetParseError(error, sequenceRecord ? sequenceRecord->line : 0,
+                  "'sequence' can only appear once in a program.");
+    return {};
+  }
+
+  // Classify pattern definitions (bare form): a non-system, well-formed
+  // record whose leaves all name known parts or patterns. The fixed point
+  // makes order independent; duplicates are rejected below.
+  std::set<std::string> partNameSet(partNames.begin(), partNames.end());
+  std::vector<const LineRecord*> patternRecords;
+  std::set<std::string> patternNames;
+  auto leavesAllInNames = [](const RawTree& tree, int nodeIndex,
+                             const std::set<std::string>& names) -> bool {
+    std::vector<int> stack{nodeIndex};
+    while (!stack.empty())
+    {
+      const int idx = stack.back();
+      stack.pop_back();
+      if (idx < 0 || static_cast<size_t>(idx) >= tree.nodes.size())
+        return false;
+      const RawNode& node = tree.nodes[static_cast<size_t>(idx)];
+      if (node.children.empty() && node.parallel.empty())
+      {
+        if (names.count(node.text) == 0)
+          return false;
+        continue;
+      }
+      for (const int child : node.children)
+        stack.push_back(child);
+      for (const int item : node.parallel)
+        stack.push_back(item);
+    }
+    return true;
+  };
+
+  bool changed = true;
+  while (changed)
+  {
+    changed = false;
+    std::set<std::string> knownNames = partNameSet;
+    knownNames.insert(patternNames.begin(), patternNames.end());
+    for (auto& record : state.records)
+    {
+      if (record.patternDef || record.sequenceDirective)
+        continue;
+      if (IsSystemKey(record.key) || !record.wellFormed || record.tree.root < 0)
+        continue;
+      if (!leavesAllInNames(record.tree, record.tree.root, knownNames))
+        continue;
+      record.patternDef = true;
+      patternRecords.push_back(&record);
+      patternNames.insert(record.key);
+      changed = true;
+    }
+  }
+  std::unordered_map<std::string, const LineRecord*> patternsByName;
+  for (const LineRecord* record : patternRecords)
+  {
+    if (partNameSet.count(record->key) != 0)
+    {
+      SetParseError(error, record->line, "Name '" + record->key + "' is both a part and a pattern.");
+      return {};
+    }
+    if (!patternsByName.emplace(record->key, record).second)
+    {
+      SetParseError(error, record->line, "Pattern '" + record->key + "' is defined more than once.");
+      return {};
+    }
+  }
+
+  // Variables resolve across the whole block; part, pattern and sequence
+  // names are reserved.
+  std::set<std::string> reservedNames = partNameSet;
+  reservedNames.insert(patternNames.begin(), patternNames.end());
+  std::string varError;
+  ResolveVariables(state, reservedNames, &varError);
+  if (!varError.empty())
+  {
+    SetParseError(error, 0, varError);
+    return {};
+  }
+
+  // Field assignments at the top level (before any part header) form an
+  // implicit part. Variables and patterns may live anywhere.
+  std::vector<const LineRecord*> implicitRecords;
+  for (const auto& record : state.records)
+    if (record.part.empty() && !record.sequenceDirective && !record.patternDef && IsSystemKey(record.key))
+      implicitRecords.push_back(&record);
+
+  if (sequenceRecord && !implicitRecords.empty())
+  {
+    SetParseError(error, implicitRecords.front()->line,
+                  "When 'sequence' is used, field assignments must be inside a part.");
+    return {};
+  }
+
+  if (!patternNames.empty() && !sequenceRecord)
+  {
+    SetParseError(error, patternRecords.front()->line,
+                  "Patterns are defined but there is no 'sequence' line to arrange them.");
+    return {};
+  }
+
+  // Every part is a complete mini-program: convert it now (first key wins,
+  // defaults filled), so the sequence can be laid out against part periods.
+  std::vector<ProgramState> partPrograms(partNames.size());
+  for (size_t i = 0; i < partNames.size(); ++i)
+  {
+    std::string partError;
+    ProgramState prog;
+    if (!ConvertRecordsToProgram(partRecords[i], "Part '" + partNames[i] + "': ", prog, &partError))
+    {
+      SetParseError(error, 0, partError);
+      return {};
+    }
+    partPrograms[i] = std::move(prog);
+  }
+
+  if (!sequenceRecord)
+  {
+    // No arrangement: today's behavior. Parts (and the implicit part) all
+    // play in parallel, like `---` blocks.
+    std::vector<ProgramState> programs;
+    if (!implicitRecords.empty())
+    {
+      ProgramState prog;
+      std::string implicitError;
+      if (!ConvertRecordsToProgram(implicitRecords, "", prog, &implicitError))
+      {
+        SetParseError(error, 0, implicitError);
+        return {};
+      }
+      programs.push_back(std::move(prog));
+    }
+    for (auto& prog : partPrograms)
+      programs.push_back(std::move(prog));
+    return programs;
+  }
+
+  // A sequence line arranges parts and patterns: flatten to ordered groups,
+  // size each group's window, then tile every referenced part's fields over
+  // the full cycle. The audio thread keeps sampling slices at pos mod period.
+  if (!sequenceRecord->wellFormed || sequenceRecord->tree.root < 0)
+  {
+    SetParseError(error, sequenceRecord->line,
+                  "Invalid sequence line: expected part and pattern names, e.g. sequence a,b c.");
+    return {};
+  }
+
+  std::set<std::string> visiting;
+  std::vector<SeqRawGroup> rawGroups;
+  if (!FlattenSeqGroups(sequenceRecord->tree, sequenceRecord->tree.root, partIndexByName,
+                        patternsByName, visiting, rawGroups, error))
+    return {};
+
+  if (rawGroups.empty())
+  {
+    SetParseError(error, sequenceRecord->line, "The sequence line is empty.");
+    return {};
+  }
+
+  std::vector<SeqGroup> groups;
+  groups.reserve(rawGroups.size());
+  double cycleBars = 0.;
+  std::vector<bool> partUsed(partNames.size(), false);
+  for (const auto& raw : rawGroups)
+  {
+    SeqGroup group;
+    group.line = raw.line;
+    double window = 1.;
+    for (const auto& [name, repeat, line] : raw.items)
+    {
+      const auto it = partIndexByName.find(name);
+      if (it == partIndexByName.end())
+      {
+        if (patternsByName.count(name) != 0)
+          SetParseError(error, line, "Pattern '" + name + "' cannot be used inside a parallel group; use it as its own sequence item.");
+        else
+          SetParseError(error, line, "Unknown part or pattern '" + name + "'.");
+        return {};
+      }
+      const int partIndex = it->second;
+      partUsed[static_cast<size_t>(partIndex)] = true;
+      window = std::max(window, partPrograms[static_cast<size_t>(partIndex)].rhythmPeriodBars * repeat);
+      group.items.push_back({partIndex, repeat, line});
+    }
+    cycleBars += window;
+    if (cycleBars > kMaxSequenceBars)
+    {
+      SetParseError(error, sequenceRecord->line, "The sequence cycle is longer than "
+        + std::to_string(kMaxSequenceBars) + " bars.");
+      return {};
+    }
+    group.windowBars = window;
+    groups.push_back(std::move(group));
+  }
+
+  for (size_t i = 0; i < partNames.size(); ++i)
+  {
+    if (!partUsed[i])
+    {
+      SetParseError(error, partRecords[i].front()->line,
+                    "Part '" + partNames[i] + "' is not used in the sequence.");
+      return {};
+    }
+  }
+
+  // Per-part occurrences: (start bar, window) pairs from the ordered groups.
+  std::vector<std::vector<std::pair<double, double>>> partOccurrences(partNames.size());
+  {
+    double cursor = 0.;
+    for (const auto& group : groups)
+    {
+      for (const auto& item : group.items)
+        partOccurrences[static_cast<size_t>(item.partIndex)].emplace_back(cursor, group.windowBars);
+      cursor += group.windowBars;
+    }
+  }
+
+  // Program order: first appearance in the flattened group list.
+  std::vector<int> programOrder;
+  {
+    std::set<int> seen;
+    for (const auto& group : groups)
+      for (const auto& item : group.items)
+        if (seen.insert(item.partIndex).second)
+          programOrder.push_back(item.partIndex);
+  }
+
+  std::vector<ProgramState> programs;
+  for (const int partIndex : programOrder)
+  {
+    ProgramState out = partPrograms[static_cast<size_t>(partIndex)];
+    const auto& occurrences = partOccurrences[static_cast<size_t>(partIndex)];
+
+    std::string tileError;
+    if (!TileField(out.rhythmSlices, out.rhythmPeriodBars, occurrences, out.rhythmSlices, &tileError) ||
+        !TileField(out.scaleDegreeSlices, out.scaleDegreePeriodBars, occurrences, out.scaleDegreeSlices, &tileError) ||
+        !TileField(out.velocitySlices, out.velocityPeriodBars, occurrences, out.velocitySlices, &tileError) ||
+        !TileField(out.keySlices, out.keyPeriodBars, occurrences, out.keySlices, &tileError) ||
+        !TileField(out.octaveSlices, out.octavePeriodBars, occurrences, out.octaveSlices, &tileError) ||
+        !TileField(out.scaleSlices, out.scalePeriodBars, occurrences, out.scaleSlices, &tileError) ||
+        !TileField(out.degreeShiftSlices, out.degreeShiftPeriodBars, occurrences, out.degreeShiftSlices, &tileError) ||
+        !TileField(out.transposeSlices, out.transposePeriodBars, occurrences, out.transposeSlices, &tileError) ||
+        !TileField(out.channelSlices, out.channelPeriodBars, occurrences, out.channelSlices, &tileError))
+    {
+      SetParseError(error, 0, "Part '" + partNames[static_cast<size_t>(partIndex)] + "': " + tileError);
+      return {};
+    }
+
+    if (out.hasNote)
+    {
+      std::vector<ValueSlice<int>> tiled;
+      if (!TileField(out.noteSlices, out.notePeriodBars, occurrences, tiled, &tileError))
+      {
+        SetParseError(error, 0, "Part '" + partNames[static_cast<size_t>(partIndex)] + "': " + tileError);
+        return {};
+      }
+      out.noteSlices = std::move(tiled);
+    }
+
+    out.rhythmPeriodBars = cycleBars;
+    out.scaleDegreePeriodBars = cycleBars;
+    out.velocityPeriodBars = cycleBars;
+    out.keyPeriodBars = cycleBars;
+    out.octavePeriodBars = cycleBars;
+    out.scalePeriodBars = cycleBars;
+    out.degreeShiftPeriodBars = cycleBars;
+    out.transposePeriodBars = cycleBars;
+    out.channelPeriodBars = cycleBars;
+    if (out.hasNote)
+      out.notePeriodBars = cycleBars;
+
+    programs.push_back(std::move(out));
+  }
+
+  return programs;
+}
+
+// Exception-safe entry points. The parser allocates throughout (nodes,
+// bounds, slices), and a hostile program must never escape as an uncaught
+// exception (std::bad_alloc / std::length_error would terminate the host).
+
+// Parses one `---` block; a plain program yields one state, parts play in
+// parallel, and a `sequence` line yields one state per referenced part.
+inline std::vector<ProgramState> ParseProgramSet(const char* text, std::string* error = nullptr)
+{
+  if (error)
+    error->clear();
+
+  try
+  {
+    return ParseProgramSetImpl(text, error);
+  }
+  catch (...)
+  {
+    SetParseError(error, 0, "The program could not be processed.");
+    return {};
+  }
+}
+
+// Legacy single-program entry point: the first program of the block. Parts
+// and sequences should use ParseProgramSet.
 inline ProgramState ParseProgram(const char* text, std::string* error = nullptr)
 {
   ProgramState p;
@@ -1568,7 +2161,12 @@ inline ProgramState ParseProgram(const char* text, std::string* error = nullptr)
 
   try
   {
-    return ParseProgramImpl(text, error);
+    const std::vector<ProgramState> programs = ParseProgramSetImpl(text, error);
+    if (!programs.empty())
+      return programs.front();
+    if (error && error->empty())
+      SetParseError(error, 0, "The program is empty.");
+    return p;
   }
   catch (...)
   {

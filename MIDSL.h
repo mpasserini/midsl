@@ -85,7 +85,9 @@ private:
 #endif
 
 #if IPLUG_DSP
-  static constexpr int kMaxEditorBlocks = 16;
+  // Programs (--- blocks, parallel parts, or sequenced parts) tracked for the
+  // editor transport flash; extra programs still play, without a flash.
+  static constexpr int kMaxEditorBlocks = 32;
   std::atomic<bool> mTransportRunning {false};
   std::atomic<int> mTransportSteps[kMaxEditorBlocks] {}; // per-block active rhythm leaf (-1 = none)
   std::atomic<double> mBarProgress {-1.};
