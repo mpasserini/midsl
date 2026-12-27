@@ -37,15 +37,4 @@ One syntax consideration: your DSL already uses - for holds and negative numbers
 * Random pattern generation	
 * Conditional transformations	
 * Pattern algebra
-* a possibility is to add this before a pattern
-
-# a
-...
-#b 
-...
-and then ad the end call
-sequence a b a b
-
-  -> designed for v1.2.0 as `name:` parts + bare-form patterns + one `sequence` line; see "v1.2.0 design" in PLAN.md
-
 * add note time shifting
