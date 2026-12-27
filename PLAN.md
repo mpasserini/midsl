@@ -51,3 +51,60 @@ The initial program is active immediately. After an edit, pressing **Apply** or 
 - `docs/`: current user-facing DSL documentation.
 - `Catch2/`, `PEGTL/`, `dev/`, `json/`, `spdlog/`, and `webview/`: supporting libraries and tools.
 - `iPlug2/`: the iPlug2 framework now lives as a git submodule of `MIDSL/` (`MIDSL/iPlug2`), pointing at the `midilang` branch of the [mpasserini/iPlug2](https://github.com/mpasserini/iPlug2) fork; all framework patches are committed there.
+
+## v1.2.0 design: parts, patterns and sequences
+
+Status: designed, not implemented. `DSL.md` documents implemented behavior only and gets updated when this ships.
+
+### Goals
+
+- Replace the ad-hoc `---` parallel separator with **named parts**, and add serial arrangement (song structure). `---` stays working as deprecated sugar.
+- Composable levels: parts (voices) → patterns (named groups) → `sequence` (the arrangement).
+
+### Syntax
+
+**Parts** — a line of the form `name:` opens a part; every assignment until the next header belongs to it. A part is a complete mini-program: unmentioned fields use their defaults (a `rhythm`-only part plays C3; write `rhythm o` to keep a part silent). A part must define `rhythm`.
+
+**Patterns** — bare form, no keyword. A line whose value consists solely of references to known parts and/or patterns defines a pattern:
+
+```txt
+pattern_a bd,sd,melody1*2
+pattern_b bd,sd,melody2
+```
+
+Patterns are named sequence fragments: they may contain successive groups (`pattern_a bd,sd,melody1 bd,sd,melody2`) and may reference other patterns. Eager validation: a reference to an unknown name errors immediately ("unknown part 'snaer' in pattern_a") instead of the line silently degrading into a variable definition.
+
+**Sequence** — one line per program, placeable anywhere; `sequence` is the only new reserved word:
+
+```txt
+sequence pattern_a pattern_a pattern_b
+```
+
+Items may be parts, patterns, or inline groups; levels mix freely (`sequence pattern_a bd,sd pattern_b`).
+
+**Separators and modifiers** — comma = simultaneous, whitespace = successive (the same rule as values). `* n` binds to the item it follows: on a part inside a pattern it repeats that part's cycle within the group window; on an item of the sequence line it repeats the whole pattern. A sequence/pattern item has no fixed parent slot, so `p*2` is equivalent to the value-world `p*2/2`: two playthroughs at the original tempo, twice the window. `/` is rejected in pattern and sequence lines with a clear error (no parent slot to occupy there, and the stretch misreading is too likely). Parenthesized groups are deferred.
+
+**Program-level rules**
+
+- No `sequence` line and no patterns: today's behavior. Parts without a `sequence` line play in parallel (`---` semantics).
+- Patterns defined but no `sequence` line: error.
+- When a `sequence` line is present, field assignments must live inside parts; bare field assignments outside parts are an error (variables may stay global).
+- Parts, variables, and patterns share one namespace; duplicate names are errors. Definitions are order-independent; pattern references are cycle-checked like variables.
+- Additional errors: unknown `sequence` item, part without `rhythm`, empty part, more than one `sequence` line.
+- Comments (`#`, `//`) are unchanged.
+- `---` blocks compose: each block may contain its own parts, patterns, and `sequence`.
+
+### Timing model
+
+- A pattern/group window equals the longest item (part period × repeat); shorter parts **loop** to fill it. Never stretch: stretching dilates events and kills the groove.
+- Each group starts anchored at a host bar line; the whole sequence cycle is the sum of group windows, anchored to the host timeline.
+- Implementation compiles to the existing slice model: resolve pattern references (ExpandVariables-style, with cycle detection) into a flat ordered group list, then expand each part's per-field slices over the full cycle (offset + repeat) and set every part's cycle period to the sequence length. One `ProgramState` per part keeps independent voice state (as `---` blocks do today); the audio thread keeps sampling slices at `pos mod period` and needs no changes.
+- A sustained note at a part's window edge rings until that part's next window or transport stop (same rule as pattern boundaries today; documented).
+- Add a cap on total sequence cycle length, in the spirit of `kMaxModifierValue`.
+
+### Work items
+
+- Parser: part headers, bare-pattern detection with eager validation, sequence line, pattern resolution, slice expansion, cycle-length cap.
+- `MIDSL.cpp`: leave the `---` path untouched (deprecated); parts + sequence is a new path.
+- Editor: token types for part headers, `sequence`, and commas in sequence lines; the JS mini-parser must implement the same resolution/expansion so the transport flash stays aligned; `midilang.test.js` coverage.
+- Docs: `DSL.md` sections for parts, patterns, sequence, and the `---` deprecation note; document `#`/`//` comments while there; README mention.
