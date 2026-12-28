@@ -377,12 +377,23 @@ void ExpandVariables(RawTree& tree, int nodeIndex,
   visiting.erase(varName);
 }
 
+// Field keys: the assignment names with field semantics, recognized by
+// ConvertRecordsToProgram. Any other well-formed key is a variable
+// definition. This list is the single source of truth: ResolveVariables and
+// IsSystemKey must agree, otherwise a field like 'note' would be collected
+// as a variable and silently dropped from top-level programs.
+const std::set<std::string>& FieldKeys()
+{
+  static const std::set<std::string> keys = {
+    "rhythm", "note", "scale_degree", "velocity", "key", "octave", "scale", "degree_shift", "transpose", "channel"
+  };
+  return keys;
+}
+
 void ResolveVariables(ParseState& state, const std::set<std::string>& reservedNames, std::string* error)
 {
-  // Collect variable definitions: any non-system key with a well-formed value.
-  static const std::set<std::string> systemKeys = {
-    "rhythm", "scale_degree", "velocity", "key", "octave", "scale", "degree_shift", "transpose", "channel"
-  };
+  // Collect variable definitions: any non-field key with a well-formed value.
+  const std::set<std::string>& systemKeys = FieldKeys();
 
   std::unordered_map<std::string, RawTree> vars;
   for (const auto& record : state.records)
@@ -1364,10 +1375,7 @@ inline int RhythmSourceIndexAt(const ProgramState& p, double absBar)
 
 inline bool IsSystemKey(const std::string& key)
 {
-  static const std::set<std::string> systemKeys = {
-    "rhythm", "scale_degree", "velocity", "key", "octave", "scale", "degree_shift", "transpose", "channel"
-  };
-  return systemKeys.count(key) != 0;
+  return FieldKeys().count(key) != 0;
 }
 
 // Converts a set of already-variable-resolved records into one ProgramState:

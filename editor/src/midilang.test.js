@@ -272,6 +272,10 @@ test("system keys color differently from user-defined names", () => {
   // System field keys stay propertyName (cyan).
   assert.equal(tokenizeLine("rhythm x")[0].type, "propertyName")
   assert.equal(tokenizeLine("channel 1")[0].type, "propertyName")
+  // 'note' is a field key like rhythm, not a variable definition: coloring it
+  // as a variable would also make `rhythm note` highlight as a valid
+  // reference while the parser rejects the program.
+  assert.equal(tokenizeLine("note 36")[0].type, "propertyName")
   // Variable and pattern definitions are user names.
   assert.equal(tokenizeLine("my_degrees [1 3]")[0].type, "variableName")
   assert.equal(tokenizeLine("pa m1,bd")[0].type, "variableName")

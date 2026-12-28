@@ -3,11 +3,11 @@ import {StreamLanguage} from "@codemirror/language"
 const scales = "ionian|maj|dorian|phrygian|lydian|mixolydian|aeolian|min|locrian"
 const scalePattern = new RegExp(`^(?:${scales})(?=[\\s,\\]*/]|$)`, "i")
 
-// Mirrors the C++ system keys used to detect variable definitions
-// (MidilangParser.h ResolveVariables). Note: 'note' is intentionally absent,
-// matching the C++ list; 'channel' is present.
+// Mirrors the C++ field keys (MidilangParser.h FieldKeys): keys with field
+// semantics color as property names, everything else is a user variable,
+// part or pattern definition. 'note' and 'channel' are field keys.
 const cppSystemKeys = new Set([
-  "rhythm", "scale_degree", "velocity", "key", "octave", "scale",
+  "rhythm", "note", "scale_degree", "velocity", "key", "octave", "scale",
   "degree_shift", "transpose", "channel"
 ])
 

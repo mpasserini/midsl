@@ -100,6 +100,24 @@ npm run build
 
 Commit the regenerated `resources/web/editor.js` and `resources/web/THIRD_PARTY_LICENSES.txt` together with the source changes. See [editor/README.md](editor/README.md) for the bridge and transport-highlighting design.
 
+## Parser tests
+
+The DSL parser is header-only (`MidilangParser.h`) and ships with a small
+self-contained test suite in `Tests/MidilangParserTests.cpp`. It covers the
+name-classification rules (field keys vs. variables vs. parts/patterns —
+e.g. the regression where a top-level `note` assignment was silently dropped)
+and core assembly behaviors. Run it with any C++17 compiler; only the PEGTL
+submodule is required:
+
+```bash
+clang++ -std=c++17 -Wall -Wextra -I. -IPEGTL/include \
+  Tests/MidilangParserTests.cpp -o /tmp/midilang_parser_tests
+/tmp/midilang_parser_tests
+```
+
+The release workflow runs the same commands before building the plug-ins
+(see the "Run parser tests" step in [.github/workflows/release.yml](.github/workflows/release.yml)).
+
 ## Windows WebView2
 
 The Visual Studio projects use the same WebView2 and Windows Implementation Library NuGet packages as iPlug2's WebView examples. Enable NuGet package restore in Visual Studio, or run:

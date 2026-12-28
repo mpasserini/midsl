@@ -27,6 +27,14 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --force --recursive
 
+      # Compile-and-run the header-only parser tests (PEGTL is the only
+      # dependency) before spending time on the plug-in builds.
+      - name: Run parser tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -I. -IPEGTL/include \
+            Tests/MidilangParserTests.cpp -o build-mac/parser_tests
+          ./build-mac/parser_tests
+
       # The Steinberg VST3 SDK is not part of the submodules (see BUILD.md);
       # fetch it with the repository's own download script.
       - name: Download VST3 SDK
