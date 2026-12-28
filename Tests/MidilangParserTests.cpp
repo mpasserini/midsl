@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cctype>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -85,47 +84,6 @@ int g_failures = 0;
 std::vector<midilang::ProgramState> Parse(const char* text, std::string* error)
 {
   return midilang::ParseProgramSet(text, error);
-}
-
-// Mirrors MIDSL.cpp: the deprecated `---` separator splits the text into
-// independent blocks before parsing; the parser itself never sees it.
-std::vector<midilang::ProgramState> ParseBlocks(const char* text, std::string* error)
-{
-  std::vector<std::string> blocks;
-  std::string current;
-  std::istringstream stream(text);
-  std::string line;
-  while (std::getline(stream, line))
-  {
-    std::string trimmed = line;
-    const auto isSpace = [](unsigned char ch) { return std::isspace(ch) != 0; };
-    while (!trimmed.empty() && isSpace(static_cast<unsigned char>(trimmed.front())))
-      trimmed.erase(trimmed.begin());
-    while (!trimmed.empty() && isSpace(static_cast<unsigned char>(trimmed.back())))
-      trimmed.pop_back();
-
-    if (trimmed == "---")
-    {
-      blocks.push_back(current);
-      current.clear();
-    }
-    else
-    {
-      current += line + "\n";
-    }
-  }
-  blocks.push_back(current);
-
-  std::vector<midilang::ProgramState> programs;
-  for (size_t i = 0; i < blocks.size(); ++i)
-  {
-    std::string blockError;
-    auto blockPrograms = Parse(blocks[i].c_str(), &blockError);
-    if (blockPrograms.empty() && error->empty())
-      *error = "Block " + std::to_string(i + 1) + ": " + blockError;
-    programs.insert(programs.end(), blockPrograms.begin(), blockPrograms.end());
-  }
-  return programs;
 }
 
 // First voice value of a field's first slice, or -999 when absent.
@@ -304,17 +262,6 @@ void TestDefaults()
   CHECK_EQ(FirstChannel(progs[0]), 0); // channel 1, stored 0-based
 }
 
-void TestDeprecatedBlockSeparator()
-{
-  std::printf("--- blocks still run in parallel\n");
-  std::string err;
-  const auto progs = ParseBlocks("rhythm [x o x x]\nnote 60\n---\nrhythm [x o x x]\nnote 36\n", &err);
-  REQUIRE(progs.size() == 2);
-  CHECK(err.empty());
-  CHECK_EQ(FirstNote(progs[0]), 60);
-  CHECK_EQ(FirstNote(progs[1]), 36);
-}
-
 } // namespace
 
 int main()
@@ -335,7 +282,6 @@ int main()
   TestSequenceArrangement();
   TestMissingRhythm();
   TestDefaults();
-  TestDeprecatedBlockSeparator();
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

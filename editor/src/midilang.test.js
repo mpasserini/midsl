@@ -42,18 +42,6 @@ test("handles nested rhythm brackets correctly", () => {
   assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)), ["x", "o", "x", "o", "o", "o", "o", "o", "o"])
 })
 
-test("flashes every block's rhythm token across --- separators", () => {  const text = "note 36\nrhythm [x o x o]\nchannel 10\n---\nnote 37\nrhythm [o [x x] o x]\nchannel 10\n---\nnote 38\nrhythm [o x o x]\nchannel 10\n"
-  const ranges = findRhythmRanges(text)
-  assert.deepEqual(ranges.map(range => text.slice(range.from, range.to)),
-    ["x", "o", "x", "o", "o", "x", "x", "o", "x", "o", "x", "o", "x"])
-  assert.deepEqual(ranges.map(range => range.block), [0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2])
-
-  // Block 0 at step 3, block 1 at step 2 (the second nested x), block 2 at step 1.
-  const active = transportRanges(text, ranges, {playing: true, steps: [3, 2, 1], revision: 2})
-    .map(range => text.slice(range.from, range.to))
-  assert.deepEqual(active, ["o", "x", "x"])
-})
-
 // ---------------------------------------------------------------------------
 // Variable references
 // ---------------------------------------------------------------------------
@@ -203,22 +191,24 @@ velocity 100
 degree_shift 0
 transpose 0
 channel 1
----
+
+bd:
 rhythm [x o o o x o o o]
 note 36
 channel 10
----
+
+sd:
 rhythm [o o x o o o x o x o x x o o x o]
 note 37
 channel 10`
 
-test("no token in the stacked multi-part demo program is marked invalid", () => {
+test("no token in the multi-part demo program is marked invalid", () => {
   const invalid = demoProgram.split("\n").flatMap(line => tokenizeLine(line))
     .filter(token => token.type === "invalid")
   assert.deepEqual(invalid, [])
 })
 
-test("stack commas, modifiers, separators and comments get their token types", () => {
+test("stack commas, modifiers and comments get their token types", () => {
   assert.deepEqual(tokenizeLine("scale_degree [1,3,5]").map(t => t.type),
     ["propertyName", "punctuation", "number", "punctuation", "number", "punctuation", "number", "punctuation"])
 
@@ -227,10 +217,6 @@ test("stack commas, modifiers, separators and comments get their token types", (
 
   assert.deepEqual(tokenizeLine("melody [1 2] / 2").map(t => t.type),
     ["variableName", "punctuation", "number", "number", "punctuation", "operator"])
-
-  assert.deepEqual(tokenizeLine("---"), [{text: "---", type: "keyword"}])
-  // Only a lone '---' splits blocks; trailing text makes the dashes junk.
-  assert.ok(tokenizeLine("--- trailing comment").some(t => t.type === "invalid"))
 
   assert.deepEqual(tokenizeLine("# a comment"), [{text: "# a comment", type: "comment"}])
   assert.deepEqual(tokenizeLine("rhythm [x o x x] // swing").map(t => t.type),

@@ -17,14 +17,6 @@ const cppSystemKeys = new Set([
 // {type, length} plus `key` when the token opens a new assignment. Pure, so
 // tests can drive it without a CodeMirror stream.
 export function scanToken(rest, key, vars) {
-  // Multi-part program separator: a line containing ONLY '---' (the parser
-  // compares the whole trimmed line, so trailing text does not split blocks).
-  if (key === null) {
-    const sep = rest.match(/^---[ \t]*$/)
-    if (sep)
-      return {type: "keyword", length: sep[0].length}
-  }
-
   // Comments run to the end of the line.
   const comment = rest.match(/^(?:#|\/\/).*/)
   if (comment)
@@ -139,9 +131,6 @@ export const midilangLanguage = StreamLanguage.define({
     if (stream.sol()) {
       state.key = null
       state.headerKey = null
-      // Variables are scoped to one --- block, like the C++ parser.
-      if (/^---[ \t]*$/.test(stream.string))
-        state.vars.clear()
       // A part header (`name:` alone on a line) makes the part name usable
       // in pattern and sequence lines, like a variable reference.
       const header = stream.string.match(/^[ \t]*([a-z_][a-z0-9_]*)[ \t]*:[ \t]*$/i)
@@ -176,10 +165,9 @@ export const midilangLanguage = StreamLanguage.define({
 const kMaxLeaves = 4096
 const kMaxNesting = 32
 
-// Splits the document into `---` blocks and parses every assignment line.
-// Returns [{lines: [{key, parsed, part}], vars: Map, parts: [names]}] with
-// one entry per block, in document order. Variables are scoped to their
-// block, like the C++ parser; a `name:` header opens a part.
+// Parses the document into a single program block containing every
+// assignment line. Returns [{lines: [{key, parsed, part}], vars: Map,
+// parts: [names]}]; a `name:` header opens a part.
 function parseBlocks(text) {
   const lines = text.split("\n")
   const blocks = []
@@ -198,12 +186,6 @@ function parseBlocks(text) {
   }
 
   for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed === "---") {
-      pushBlock()
-      offset += line.length + 1
-      continue
-    }
     if (!block)
       block = {blockIndex, lines: [], vars: new Map(), parts: []}
 
@@ -593,10 +575,10 @@ function collectLeafNodes(node, out) {
 }
 
 // Match the source locations used by the current C++ parser. Ranges list the
-// rhythm tree's leaf tokens in DFS order per program (a --- block's plain
-// program, a part, or a sequenced part), so the transport step (the active
-// leaf's source index in that program's expanded rhythm tree) selects the
-// exact token to flash. Programs are indexed globally in the C++ order.
+// rhythm tree's leaf tokens in DFS order per program (a plain program, a
+// part, or a sequenced part), so the transport step (the active leaf's source
+// index in that program's expanded rhythm tree) selects the exact token to
+// flash. Programs are indexed globally in the C++ order.
 export function findRhythmRanges(text) {
   const ranges = []
   let programIndex = 0

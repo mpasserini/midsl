@@ -1757,8 +1757,8 @@ bool TileField(const std::vector<ValueSlice<T>>& cycleSlicesIn, double fieldPeri
   return true;
 }
 
-// Parses one `---` block into the ProgramStates that play. Plain programs
-// yield a single state; parts play in parallel (one state each); a `sequence`
+// Parses the program text into the ProgramStates that play. A plain program
+// yields a single state; parts play in parallel (one state each); a `sequence`
 // line arranges parts and patterns into one timeline per referenced part.
 inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::string* error)
 {
@@ -1984,7 +1984,7 @@ inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::stri
   if (!sequenceRecord)
   {
     // No arrangement: today's behavior. Parts (and the implicit part) all
-    // play in parallel, like `---` blocks.
+    // play in parallel.
     std::vector<ProgramState> programs;
     if (!implicitRecords.empty())
     {
@@ -2134,7 +2134,7 @@ inline std::vector<ProgramState> ParseProgramSetImpl(const char* text, std::stri
 // bounds, slices), and a hostile program must never escape as an uncaught
 // exception (std::bad_alloc / std::length_error would terminate the host).
 
-// Parses one `---` block; a plain program yields one state, parts play in
+// Parses the program text; a plain program yields one state, parts play in
 // parallel, and a `sequence` line yields one state per referenced part.
 inline std::vector<ProgramState> ParseProgramSet(const char* text, std::string* error = nullptr)
 {

@@ -215,49 +215,8 @@ void MIDSL::ApplyProgram(const std::string& text)
 {
   mProgramText = text;
 
-  std::vector<ProgramState> programs;
-  std::string combinedError;
-
-  // Split text by lines containing only '---' (with optional whitespace)
-  std::vector<std::string> blocks;
-  std::string currentBlock;
-  std::istringstream stream(text);
-  std::string line;
-  while (std::getline(stream, line))
-  {
-    std::string trimmed = line;
-    while (!trimmed.empty() && (trimmed.back() == '\r' || trimmed.back() == ' ' || trimmed.back() == '\t'))
-      trimmed.pop_back();
-    while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t'))
-      trimmed.erase(trimmed.begin());
-
-    if (trimmed == "---")
-    {
-      blocks.push_back(currentBlock);
-      currentBlock.clear();
-    }
-    else
-    {
-      currentBlock += line + "\n";
-    }
-  }
-  blocks.push_back(currentBlock);
-
-  for (size_t i = 0; i < blocks.size(); ++i)
-  {
-    std::string err;
-    std::vector<ProgramState> blockPrograms = midilang::ParseProgramSet(blocks[i].c_str(), &err);
-    if (blockPrograms.empty())
-    {
-      if (combinedError.empty())
-      {
-        combinedError = "Block " + std::to_string(i + 1) + ": " + err;
-      }
-    }
-    programs.insert(programs.end(), blockPrograms.begin(), blockPrograms.end());
-  }
-
-  std::string parseError = combinedError;
+  std::string parseError;
+  std::vector<ProgramState> programs = midilang::ParseProgramSet(text.c_str(), &parseError);
 
   // Publish the new program set under the mutex. The audio thread either
   // picks this snapshot up on its next block or keeps its previous one; the

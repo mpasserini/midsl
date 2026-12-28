@@ -501,7 +501,7 @@ sequence bd,snare,melody bd,snare
 ```
 
 - A part is a complete program: it has its own `rhythm` (required), `note` or `scale_degree`, `velocity`, `channel`, and so on. Fields a part does not mention use their defaults — a part with only a `rhythm` plays C3, and `rhythm o` keeps a part silent.
-- Without a `sequence` line, all parts play in parallel (each behaves like a `---` block).
+- Without a `sequence` line, all parts play in parallel.
 - Variables can be defined anywhere in the program (inside or outside parts) and used in any part.
 - Part, variable, and pattern names share one namespace: a name can only be defined once.
 - An empty part (a header with no assignments), a part without `rhythm`, or a duplicate name is a parse error.
@@ -517,7 +517,7 @@ pattern_b bd,snare,melody2
 sequence pattern_a pattern_a pattern_b
 ```
 
-- `sequence` is a reserved word. It may appear at most once per program (per `---` block), anywhere in the text; parts and patterns may be defined before or after it.
+- `sequence` is a reserved word. It may appear at most once per program, anywhere in the text; parts and patterns may be defined before or after it.
 - Items separated by whitespace play one after another; items separated by commas sound at the same time. Patterns and inline groups mix freely: `sequence pattern_a bd,snare pattern_b`.
 - Every `sequence` item must name a part or pattern defined in the same program. Parts and patterns the sequence never references are allowed — they stay defined but simply do not play (and do not flash in the editor). This makes patterns usable as a palette of alternative arrangements.
 - Patterns may reference other patterns; circular references are errors. A pattern may also contain successive groups (`pattern_a bd,snare,melody1 bd,snare,melody2`), but inside a comma group only parts are allowed.
@@ -528,40 +528,6 @@ sequence pattern_a pattern_a pattern_b
 - A part's fields restart at each of its entries: a melody begins its pattern again every time the sequence reaches it. A note held at the end of a part's window sustains until that part's next entry, or until transport stop.
 - In the editor, a pattern line's own tokens flash while their group plays — group by group, on the pattern's own timeline — and the `sequence` line's item tokens flash while the groups they reference play. A silent part (a gap between its entries) does not flash at all.
 - Sequence cycle length is bounded (1000 bars), as is the number of events a part may expand to.
-
-## Multi-part programs (`---`) — deprecated
-
-`---` separates a program into independent parts that all play simultaneously. It is kept for compatibility with saved projects; new programs should use [parts](#parts-name) instead. The two constructs compose: each `---` block may contain its own parts, patterns, and `sequence` line.
-
-You can combine multiple independent sequences (such as a melody and various drum tracks) in the same editor by separating them with a line containing `---`:
-
-```txt
-rhythm [x o x x]
-note [C3 E3 G3 B3]
-channel 1
----
-rhythm [x o x o]
-note 36
-channel 10
----
-rhythm [x x x x]
-note 42
-velocity [80 120 100 120]
-channel 10
-```
-
-- Each block between `---` separators is parsed as an independent program with its own `rhythm`, `note`/`scale_degree`, `channel`, etc.
-- All blocks are evaluated and played simultaneously in parallel on the host transport.- Playback requires a running host transport with valid position, tempo, and time-signature information.
-- Sequencing starts from the current host position; it does not wait for the next bar.
-- Scheduling runs continuously across audio blocks and uses per-block MIDI sample offsets.
-- Host PPQ positions and tempo determine the timing.
-- The current time signature determines the bar length:
-
-```txt
-beats per bar = numerator * 4 / denominator
-```
-
-Here, beats are quarter-note beats. Every rhythm item spans an equal share of its enclosing bracket's duration, so an unmodified `rhythm [x o x x]` gives a step duration of `beats per bar / 4`, nested and modified trees subdivide that bar proportionally, and a top-level `/ n` stretches the cycle across `n` bars.
 
 ## Note and MIDI behavior
 
@@ -574,6 +540,19 @@ Here, beats are quarter-note beats. Every rhythm item spans an equal share of it
 - The applied program text is stored in the plugin state: saving the project preserves it, and reloading the project (or the same track) restores the editor content, already applied. Unapplied edits are not saved.
 - Incoming note, aftertouch, control-change, program-change, and pitch-bend messages are forwarded.
 - Generated notes use the active `channel` value at each step (default channel 1); note-offs reuse the channel of their note-on.
+
+### Transport and timing
+
+- Playback requires a running host transport with valid position, tempo, and time-signature information.
+- Sequencing starts from the current host position; it does not wait for the next bar.
+- Scheduling runs continuously across audio blocks and uses per-block MIDI sample offsets.
+- Host PPQ positions and tempo determine the timing. The current time signature determines the bar length:
+
+```txt
+beats per bar = numerator * 4 / denominator
+```
+
+Here, beats are quarter-note beats. Every rhythm item spans an equal share of its enclosing bracket's duration, so an unmodified `rhythm [x o x x]` gives a step duration of `beats per bar / 4`, nested and modified trees subdivide that bar proportionally, and a top-level `/ n` stretches the cycle across `n` bars.
 
 ## Minimal program
 
