@@ -31,6 +31,7 @@ jobs:
       # dependency) before spending time on the plug-in builds.
       - name: Run parser tests
         run: |
+          mkdir -p build-mac
           clang++ -std=c++17 -Wall -Wextra -I. -IPEGTL/include \
             Tests/MidilangParserTests.cpp -o build-mac/parser_tests
           ./build-mac/parser_tests
