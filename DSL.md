@@ -452,6 +452,17 @@ rhythm [x o x x x o x]*2
 channel 10
 ```
 
+Comma stacks play chords: every rhythm hit sounds all stacked notes in parallel, whether written at the top level, inside brackets, or through a variable:
+
+```txt
+note 36,37
+rhythm [x x x x]
+
+cmaj c3,e3,g3
+note cmaj
+rhythm [x x x x]
+```
+
 - Accepts raw integers (`0..127`) or note names with octaves (e.g., `c3`, `f#4`, `bb2`).
 - Supports nesting, subdivisions, multi-bar modifiers (`*` and `/`), and stacked simultaneous voices (`note [36,38 38 40 36,38]`).
 - When `note` is specified, it overrides `scale_degree`, `key`, `octave`, `scale`, `degree_shift`, and `transpose`.

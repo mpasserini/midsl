@@ -623,7 +623,12 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
               const auto& degreeShifts = midilang::ValueStackAt(prog.degreeShiftSlices, prog.degreeShiftPeriodBars, absBar);
               const auto& transposes = midilang::ValueStackAt(prog.transposeSlices, prog.transposePeriodBars, absBar);
               const auto& channels = midilang::ValueStackAt(prog.channelSlices, prog.channelPeriodBars, absBar);
+              const auto& notes = midilang::ValueStackAt(prog.noteSlices, prog.notePeriodBars, absBar);
 
+              // A stacked field expands the voice count (e.g. a comma stack
+              // sounds all its items on every hit), so every field's stack
+              // participates here — including `note`, whose voices would
+              // otherwise collapse onto the first stacked item.
               size_t maxVoices = slice.values.size();
               maxVoices = std::max(maxVoices, scaleDegrees.size());
               maxVoices = std::max(maxVoices, keys.size());
@@ -633,6 +638,8 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
               maxVoices = std::max(maxVoices, degreeShifts.size());
               maxVoices = std::max(maxVoices, transposes.size());
               maxVoices = std::max(maxVoices, channels.size());
+              if (prog.hasNote)
+                maxVoices = std::max(maxVoices, notes.size());
 
               const int offset = static_cast<int>(BeatToSampleOffset(eventBeat, blockStartBeat, blockEndBeat, nFrames));
 
@@ -679,7 +686,6 @@ void MIDSL::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
                 }
 
                 // Hit (x):
-                const auto& notes = midilang::ValueStackAt(prog.noteSlices, prog.notePeriodBars, absBar);
                 const int midiNote = prog.hasNote ?
                   notes[voice % notes.size()] :
                   DegreeToMidiNote(scaleDegrees[voice % scaleDegrees.size()],
