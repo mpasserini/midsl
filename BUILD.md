@@ -75,11 +75,11 @@ The workflow can also be run manually from the GitHub **Actions** tab via **work
 
 ## Versioning
 
-The version reported to hosts and shown in bundle metadata (`MIDSL v1.0.0 Copyright ...`) comes from `config.h` — it does not follow release tags automatically. Before tagging a release, bump both values:
+The version reported to hosts and shown in bundle metadata (`MIDSL v1.1.0 Copyright ...`) comes from `config.h` — it does not follow release tags automatically. Before tagging a release, bump both values:
 
 ```c
-#define PLUG_VERSION_HEX 0x00010000
-#define PLUG_VERSION_STR "1.0.0"
+#define PLUG_VERSION_HEX 0x00010100
+#define PLUG_VERSION_STR "1.1.0"
 ```
 
 - `PLUG_VERSION_STR` is the semver string, e.g. `"1.1.0"`.

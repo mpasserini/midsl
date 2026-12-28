@@ -1,7 +1,7 @@
 #define PLUG_NAME "MIDSL"
 #define PLUG_MFR "mpasserini"
-#define PLUG_VERSION_HEX 0x00010001
-#define PLUG_VERSION_STR "1.0.1"
+#define PLUG_VERSION_HEX 0x00010100
+#define PLUG_VERSION_STR "1.1.0"
 #define PLUG_UNIQUE_ID 'mqQN'
 #define PLUG_MFR_ID 'Mpas'
 #define PLUG_URL_STR "https://github.com/mpasserini/midsl"

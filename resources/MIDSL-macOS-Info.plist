@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>MIDSL</string>
 	<key>CFBundleGetInfoString</key>
-	<string>MIDSL v1.0.1 Copyright 2026 mpasserini</string>
+	<string>MIDSL v1.1.0 Copyright 2026 mpasserini</string>
 	<key>CFBundleIconFile</key>
 	<string>MIDSL.icns</string>
 	<key>CFBundleIdentifier</key>
@@ -19,11 +19,11 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleSignature</key>
 	<string>mqQN</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CSResourcesFileMapped</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
